@@ -250,7 +250,7 @@ export default function IncubationSettingsPanel() {
   };
 
   return (
-    <div className="w-full text-slate-900">
+    <div className="w-full text-slate-900 dark:text-slate-100">
       <Toast toast={toast} onClose={() => setToast(null)} />
 
       <div className="space-y-5">

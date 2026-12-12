@@ -101,7 +101,21 @@ export class InductionService {
         take: limit,
         orderBy,
         include: {
-          candidate: true,
+          candidate: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              rollNumber: true,
+              branch: true,
+              phone: true,
+              year: true,
+              resumeUrl: true,
+              linkedUserId: true,
+              userCreatedAt: true,
+              userCreatedById: true,
+            },
+          },
           student: {
             select: {
               id: true,
@@ -109,7 +123,14 @@ export class InductionService {
               email: true,
               phoneNumber: true,
               image: true,
-              studentProfile: true,
+              studentProfile: {
+                select: {
+                  rollNumber: true,
+                  branch: true,
+                  year: true,
+                  resumeUrl: true,
+                },
+              },
             },
           },
           team: {
@@ -119,12 +140,24 @@ export class InductionService {
             },
           },
           interviews: {
-            include: {
+            select: {
+              id: true,
+              conductAt: true,
+              interviewNotes: true,
+              feedbackTags: true,
+              recommendation: true,
               interviewer: { select: { id: true, name: true, email: true } },
               round: { select: { id: true, roundName: true, roundNumber: true } },
               interviewEvaluations: {
-                include: {
-                  parameter: true,
+                select: {
+                  rawScore: true,
+                  parameter: {
+                    select: {
+                      id: true,
+                      parameterName: true,
+                      weighttage: true,
+                    },
+                  },
                 },
               },
             },

@@ -8,7 +8,7 @@ import DataTable from '@/components/Common/DataTable';
 import Toast from '@/components/Common/Toast';
 import TableActionButton from '@/components/Common/TableActionButton';
 import PageHeader from '@/components/common/PageHeader';
-import { Button, Input, Badge, ConfirmModal } from '@/components/ui';
+import { Button, Input, Badge, Card, ConfirmModal } from '@/components/ui';
 import apiClient from '@/lib/api';
 import TeamService from '@/services/admin/teamService';
 import {
@@ -25,6 +25,9 @@ import {
   AlertCircle,
   Users2,
 } from '@/components/icons';
+
+const formatTeamName = (name) =>
+  name === 'Executive & Global Leadership' ? 'Executive' : name;
 
 export default function UserRoleManagementPage() {
   const { currentUser, canAddUser } = useAuth();
@@ -45,24 +48,27 @@ export default function UserRoleManagementPage() {
   const [toast, setToast] = useState(null);
   const [banConfirmUser, setBanConfirmUser] = useState(null);
   const [deleteConfirmUser, setDeleteConfirmUser] = useState(null);
+  const [memberRequests, setMemberRequests] = useState([]);
+  const [processingRequestId, setProcessingRequestId] = useState(null);
 
   const [formData, setFormData] = useState({
     name: '',
     email: '',
-    phoneNumber: '',
     teamId: '',
   });
 
   const loadData = useCallback(async () => {
     try {
       setIsLoading(true);
-      const [usersRes, teamsRes] = await Promise.all([
+      const [usersRes, teamsRes, requestsList] = await Promise.all([
         apiClient.get('/users?limit=100'),
         TeamService.getTeams().catch(() => []),
+        TeamService.getMemberRequests({ status: 'PENDING' }).catch(() => []),
       ]);
 
       setUsers(usersRes?.users || []);
       setAvailableTeams(teamsRes || []);
+      setMemberRequests(requestsList || []);
     } catch (err) {
       console.error('Failed to load user management data:', err);
       setToast({
@@ -74,6 +80,38 @@ export default function UserRoleManagementPage() {
     }
   }, []);
 
+  const handleApproveMemberRequest = async (requestId) => {
+    setProcessingRequestId(requestId);
+    try {
+      const res = await TeamService.approveMemberRequest(requestId);
+      setToast({ type: 'success', message: res?.message || 'Request approved.' });
+      await loadData();
+    } catch (err) {
+      setToast({
+        type: 'error',
+        message: err?.response?.data?.error || err?.message || 'Failed to approve request.',
+      });
+    } finally {
+      setProcessingRequestId(null);
+    }
+  };
+
+  const handleRejectMemberRequest = async (requestId) => {
+    setProcessingRequestId(requestId);
+    try {
+      const res = await TeamService.rejectMemberRequest(requestId);
+      setToast({ type: 'success', message: res?.message || 'Request rejected.' });
+      await loadData();
+    } catch (err) {
+      setToast({
+        type: 'error',
+        message: err?.response?.data?.error || err?.message || 'Failed to reject request.',
+      });
+    } finally {
+      setProcessingRequestId(null);
+    }
+  };
+
   useEffect(() => {
     loadData();
   }, [loadData]);
@@ -84,7 +122,6 @@ export default function UserRoleManagementPage() {
     setFormData({
       name: '',
       email: '',
-      phoneNumber: '',
       teamId: '',
     });
     setIsModalOpen(true);
@@ -97,7 +134,6 @@ export default function UserRoleManagementPage() {
     setFormData({
       name: user.name || '',
       email: user.email || '',
-      phoneNumber: user.phoneNumber || '',
       teamId: singleTeamId,
     });
     setIsModalOpen(true);
@@ -106,12 +142,17 @@ export default function UserRoleManagementPage() {
   const handleSave = async (e) => {
     e.preventDefault();
     setModalError('');
+
+    if (!formData.teamId) {
+      setModalError('Please assign a team for the user.');
+      return;
+    }
+
     setModalLoading(true);
 
     try {
       const payload = {
         name: formData.name.trim(),
-        phoneNumber: formData.phoneNumber.trim() || undefined,
         teamId: formData.teamId || null,
       };
 
@@ -193,14 +234,14 @@ export default function UserRoleManagementPage() {
               <img
                 src={user.image}
                 alt={user.name || 'User'}
-                className="w-8 h-8 rounded-full object-cover border border-[#E2E8F0] shrink-0"
+                className="w-8 h-8 rounded-full object-cover border border-slate-200 dark:border-slate-800 shrink-0"
               />
             ) : (
-              <span className="w-8 h-8 rounded-full bg-[#1E40AF] text-white flex items-center justify-center font-bold text-xs shrink-0">
+              <span className="w-8 h-8 rounded-full bg-[#1E40AF] dark:bg-blue-600 text-white flex items-center justify-center font-bold text-xs shrink-0">
                 {user.name?.[0] || user.email?.[0] || 'U'}
               </span>
             )}
-            <div className="font-semibold text-slate-900 flex items-center gap-1.5">
+            <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
               <span>{user.name || 'Unnamed'}</span>
               {isCurrent && <Badge variant="blue" size="xs">You</Badge>}
             </div>
@@ -213,7 +254,7 @@ export default function UserRoleManagementPage() {
       header: 'Email',
       sortable: true,
       render: (user) => (
-        <span className="text-xs text-slate-600">{user.email}</span>
+        <span className="text-xs text-slate-600 dark:text-slate-400">{user.email}</span>
       ),
     },
     {
@@ -223,11 +264,11 @@ export default function UserRoleManagementPage() {
       render: (user) => {
         const team = user.team || user.teams?.[0];
         if (!team) {
-          return <span className="text-[11px] text-slate-400 italic">Unassigned</span>;
+          return <span className="text-[11px] text-slate-400 dark:text-slate-500 italic">Unassigned</span>;
         }
         return (
           <Badge variant="blue" size="xs">
-            {team.name}
+            {formatTeamName(team.name)}
           </Badge>
         );
       },
@@ -295,16 +336,107 @@ export default function UserRoleManagementPage() {
         <PageHeader
           icon={Shield}
           title="Users"
-          description="Click any user to view their team, personal roles, and account source. Each user belongs to at most one team."
+          description="Manage user accounts, assigned teams, and roles."
           actionText={canAddUser ? 'Add User' : undefined}
           actionIcon={canAddUser ? UserPlus : undefined}
           onAction={canAddUser ? handleOpenAdd : undefined}
         />
 
+        {memberRequests.length > 0 && (
+          <Card
+            padding="p-0"
+            className="overflow-hidden border border-slate-200 dark:border-[#1B202C] rounded-lg"
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-[#1B202C] flex items-center justify-between bg-slate-50/80 dark:bg-[#07090E]">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-500" />
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-white">
+                  Pending Team Member Requests ({memberRequests.length})
+                </h3>
+              </div>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Approve or reject user add/delete requests from Team Leads &amp; Co-Leads
+              </span>
+            </div>
+            <div className="divide-y divide-slate-200 dark:divide-[#1B202C]">
+              {memberRequests.map((req) => {
+                const isDelete = req.type === 'DELETE_MEMBER' || req.type === 'REMOVE_MEMBER';
+                const isCreateNew = req.type === 'ADD_NEW' || req.type === 'CREATE_AND_ADD_MEMBER';
+                const targetLabel =
+                  req.targetUser?.name ||
+                  req.targetUser?.email ||
+                  req.payload?.name ||
+                  req.payload?.email ||
+                  'Member';
+                const targetEmail = req.targetUser?.email || req.payload?.email;
+                const positionLabel = req.payload?.position;
+                const busy = processingRequestId === req.id;
+
+                return (
+                  <div
+                    key={req.id}
+                    className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-[#0B0D13]"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant={isDelete ? 'red' : 'emerald'} size="xs">
+                          {isDelete
+                            ? 'Delete Member'
+                            : isCreateNew
+                              ? 'New User + Add'
+                              : 'Add Member'}
+                        </Badge>
+                        <span className="text-xs font-bold text-slate-900 dark:text-white">
+                          {targetLabel}
+                        </span>
+                        {targetEmail && targetEmail !== targetLabel && (
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                            ({targetEmail})
+                          </span>
+                        )}
+                        <Badge variant="blue" size="xs">
+                          {formatTeamName(req.team?.name || 'Team')}
+                        </Badge>
+                        {positionLabel && !isDelete && (
+                          <Badge variant="slate" size="xs">
+                            {positionLabel}
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Requested by {req.requestedBy?.name || req.requestedBy?.email || 'Team Lead'}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => handleApproveMemberRequest(req.id)}
+                      >
+                        {busy ? 'Processing...' : 'Approve'}
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => handleRejectMemberRequest(req.id)}
+                      >
+                        Reject
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+        )}
+
         {/* User Data Table */}
         {isLoading ? (
-          <div className="p-12 text-center text-slate-500 bg-white rounded-md border border-[#E2E8F0] shadow-xs flex flex-col items-center justify-center gap-2">
-            <Loader2 className="w-6 h-6 animate-spin text-[#1E40AF]" />
+          <div className="p-12 text-center text-slate-500 dark:text-slate-300 bg-white dark:bg-[#0B0D13] rounded-md border border-slate-200 dark:border-[#1B202C] shadow-xs flex flex-col items-center justify-center gap-2">
+            <Loader2 className="w-6 h-6 animate-spin text-[#1E40AF] dark:text-blue-400" />
             <p className="text-xs">Loading registered users...</p>
           </div>
         ) : (
@@ -322,26 +454,26 @@ export default function UserRoleManagementPage() {
 
         {/* Modal: Detailed User View */}
         {detailUser && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]">
-            <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-xl bg-white opacity-100 border border-slate-200 shadow-2xl overflow-hidden font-sans">
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/60 dark:bg-black/80">
+            <div className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-lg bg-white dark:bg-[#0E131D] opacity-100 border border-slate-200 dark:border-[#28354E] shadow-lg dark:shadow-[0_12px_32px_rgba(0,0,0,0.65)] dark:ring-1 dark:ring-white/[0.06] overflow-hidden font-sans">
               {/* Modal Header */}
-              <div className="px-6 py-4 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between">
+              <div className="px-6 py-4 border-b border-slate-200 dark:border-[#1E273B] bg-slate-50/70 dark:bg-[#090D14] flex items-center justify-between">
                 <div className="flex items-center gap-3 min-w-0">
                   {detailUser.image ? (
                     /* eslint-disable-next-line @next/next/no-img-element */
                     <img
                       src={detailUser.image}
                       alt={detailUser.name || 'User'}
-                      className="w-11 h-11 rounded-full object-cover border border-slate-200 shrink-0"
+                      className="w-11 h-11 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                     />
                   ) : (
-                    <span className="w-11 h-11 rounded-full bg-[#1E40AF] text-white flex items-center justify-center font-bold text-base shrink-0">
+                    <span className="w-11 h-11 rounded-full bg-[#1E40AF] dark:bg-blue-600 text-white flex items-center justify-center font-bold text-base shrink-0">
                       {detailUser.name?.[0] || detailUser.email?.[0] || 'U'}
                     </span>
                   )}
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-bold text-slate-900 truncate">
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
                         {detailUser.name || 'Unnamed User'}
                       </h3>
                       {detailUser.banned ? (
@@ -354,13 +486,13 @@ export default function UserRoleManagementPage() {
                         </Badge>
                       )}
                     </div>
-                    <p className="text-xs text-slate-500 truncate">{detailUser.email}</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{detailUser.email}</p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setDetailUser(null)}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-md hover:bg-slate-100 cursor-pointer shrink-0"
+                  className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -370,11 +502,11 @@ export default function UserRoleManagementPage() {
               <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
                 {/* Suspension Alert if Banned */}
                 {detailUser.banned && (
-                  <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 flex items-start gap-2.5">
-                    <Ban className="w-4 h-4 text-rose-600 mt-0.5 shrink-0" />
+                  <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 text-rose-800 dark:text-rose-300 flex items-start gap-2.5">
+                    <Ban className="w-4 h-4 text-rose-600 dark:text-rose-400 mt-0.5 shrink-0" />
                     <div>
                       <div className="font-bold">Account Suspended</div>
-                      <div className="text-[11px] text-rose-700 mt-0.5">
+                      <div className="text-[11px] text-rose-700 dark:text-rose-300/90 mt-0.5">
                         {detailUser.bannedReason || 'Suspended by administrator'}
                         {detailUser.bannedAt
                           ? ` · ${new Date(detailUser.bannedAt).toLocaleDateString()}`
@@ -386,39 +518,43 @@ export default function UserRoleManagementPage() {
 
                 {/* Profile & Account Details Grid */}
                 <div>
-                  <h4 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2">
+                  <h4 className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">
                     Profile &amp; Account Information
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="p-3 rounded-xl border border-[#E2E8F0] bg-slate-50/50">
-                      <div className="text-[11px] font-semibold text-slate-500">Email</div>
-                      <div className="font-semibold text-slate-900 mt-0.5 break-all">
+                    <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/70">
+                      <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Email</div>
+                      <div className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5 break-all">
                         {detailUser.email}
                       </div>
                     </div>
-                    <div className="p-3 rounded-xl border border-[#E2E8F0] bg-slate-50/50">
-                      <div className="text-[11px] font-semibold text-slate-500">Phone Number</div>
-                      <div className="font-semibold text-slate-900 mt-0.5">
-                        {detailUser.phoneNumber || (
-                          <span className="text-slate-400 font-normal italic">Not provided</span>
+                    <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/70">
+                      <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                        Department
+                      </div>
+                      <div className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                        {detailUser.department || (
+                          <span className="text-slate-400 dark:text-slate-500 font-normal italic">Not specified</span>
                         )}
                       </div>
                     </div>
-                    <div className="p-3 rounded-xl border border-[#E2E8F0] bg-slate-50/50">
-                      <div className="text-[11px] font-semibold text-slate-500">
-                        Department &amp; Post
+                    <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/70">
+                      <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                        Post
                       </div>
-                      <div className="font-semibold text-slate-900 mt-0.5">
-                        {[detailUser.department, detailUser.post].filter(Boolean).join(' · ') || (
-                          <span className="text-slate-400 font-normal italic">Not specified</span>
-                        )}
+                      <div className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                        {(detailUser.post && detailUser.post.toLowerCase() !== 'super admin'
+                          ? detailUser.post
+                          : null) ||
+                          detailUser.team?.position ||
+                          'Member'}
                       </div>
                     </div>
-                    <div className="p-3 rounded-xl border border-[#E2E8F0] bg-slate-50/50">
-                      <div className="text-[11px] font-semibold text-slate-500">
+                    <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/70">
+                      <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                         Account Source &amp; Joined
                       </div>
-                      <div className="font-semibold text-slate-900 mt-0.5">
+                      <div className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
                         {detailUser.creationSource === 'induction'
                           ? 'Induction Selection'
                           : 'Manual Admin'}
@@ -435,13 +571,13 @@ export default function UserRoleManagementPage() {
                   detailUser.linkedin ||
                   detailUser.github ||
                   detailUser.instagram) && (
-                  <div className="p-4 rounded-xl border border-[#E2E8F0] bg-white space-y-2.5">
+                  <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 space-y-2.5">
                     {detailUser.bio && (
                       <div>
-                        <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
                           Bio
                         </div>
-                        <p className="text-slate-700 leading-relaxed">{detailUser.bio}</p>
+                        <p className="text-slate-700 dark:text-slate-300 leading-relaxed">{detailUser.bio}</p>
                       </div>
                     )}
                     {(detailUser.linkedin || detailUser.github || detailUser.instagram) && (
@@ -451,7 +587,7 @@ export default function UserRoleManagementPage() {
                             href={detailUser.linkedin}
                             target="_blank"
                             rel="noreferrer"
-                            className="px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-blue-50 text-[11px] font-semibold text-[#1E40AF]"
+                            className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:bg-blue-50 dark:hover:bg-blue-500/15 text-[11px] font-semibold text-[#1E40AF] dark:text-blue-400"
                           >
                             LinkedIn
                           </a>
@@ -461,7 +597,7 @@ export default function UserRoleManagementPage() {
                             href={detailUser.github}
                             target="_blank"
                             rel="noreferrer"
-                            className="px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-800"
+                            className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold text-slate-800 dark:text-slate-200"
                           >
                             GitHub
                           </a>
@@ -471,7 +607,7 @@ export default function UserRoleManagementPage() {
                             href={detailUser.instagram}
                             target="_blank"
                             rel="noreferrer"
-                            className="px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-rose-50 text-[11px] font-semibold text-rose-700"
+                            className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:bg-rose-50 dark:hover:bg-rose-500/15 text-[11px] font-semibold text-rose-700 dark:text-rose-300"
                           >
                             Instagram
                           </a>
@@ -484,76 +620,35 @@ export default function UserRoleManagementPage() {
                 {/* Team & Roles Section */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {/* Assigned Team */}
-                  <div className="p-4 rounded-xl border border-blue-100 bg-blue-50/30 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                        <Users2 className="w-3.5 h-3.5 text-[#1E40AF]" />
-                        Team
-                      </span>
-                      {detailUser.team?.position && (
-                        <Badge variant="blue" size="xs">
-                          {detailUser.team.position}
-                        </Badge>
-                      )}
-                    </div>
+                  <div className="p-4 rounded-xl border border-blue-100 dark:border-blue-500/30 bg-blue-50/30 dark:bg-blue-500/10 space-y-2">
+                    <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                      <Users2 className="w-3.5 h-3.5 text-[#1E40AF] dark:text-blue-400" />
+                      Team
+                    </span>
                     {detailUser.team ? (
-                      <div className="space-y-2">
-                        <div className="font-bold text-slate-900 text-sm">
-                          {detailUser.team.name}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1">
-                          <span className="text-[11px] text-slate-500 mr-1">Team Roles:</span>
-                          {(detailUser.team.roles || []).length > 0 ? (
-                            detailUser.team.roles.map((r) => (
-                              <Badge key={r.id} variant="purple" size="xs">
-                                {r.name}
-                              </Badge>
-                            ))
-                          ) : (
-                            <span className="text-[11px] text-slate-400 italic">None</span>
-                          )}
-                        </div>
+                      <div className="font-bold text-slate-900 dark:text-white text-sm">
+                        {formatTeamName(detailUser.team.name)}
                       </div>
                     ) : (
-                      <p className="text-slate-400 italic">Not assigned to any team.</p>
+                      <p className="text-slate-400 dark:text-slate-500 italic">Not assigned to any team.</p>
                     )}
                   </div>
 
-                  {/* Roles Assigned (Team Role + Additional Roles) */}
-                  <div className="p-4 rounded-xl border border-[#E2E8F0] bg-white space-y-2.5">
-                    <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                      <Shield className="w-3.5 h-3.5 text-emerald-700" />
-                      Roles Assigned
+                  {/* Assigned Roles */}
+                  <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 space-y-2.5">
+                    <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                      <Shield className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                      Roles
                     </span>
-                    {(detailUser.team?.roles || []).length === 0 &&
-                    (detailUser.roles || []).length === 0 ? (
-                      <p className="text-slate-400 italic">No roles assigned.</p>
+                    {(detailUser.roles || []).length === 0 ? (
+                      <p className="text-slate-400 dark:text-slate-500 italic">No roles assigned.</p>
                     ) : (
-                      <div className="space-y-2">
-                        {(detailUser.team?.roles || []).length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[11px] font-semibold text-slate-500">
-                              Team:
-                            </span>
-                            {detailUser.team.roles.map((r) => (
-                              <Badge key={`team-${r.id}`} variant="purple" size="xs">
-                                {r.name}
-                              </Badge>
-                            ))}
-                          </div>
-                        )}
-                        {(detailUser.roles || []).length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[11px] font-semibold text-slate-500">
-                              Additional:
-                            </span>
-                            {detailUser.roles.map((r) => (
-                              <Badge key={`add-${r.id}`} variant="emerald" size="xs">
-                                {r.name}
-                              </Badge>
-                            ))}
-                          </div>
-                        )}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {detailUser.roles.map((r) => (
+                          <Badge key={r.id} variant="emerald" size="xs">
+                            {r.name}
+                          </Badge>
+                        ))}
                       </div>
                     )}
                   </div>
@@ -561,7 +656,7 @@ export default function UserRoleManagementPage() {
               </div>
 
               {/* Modal Footer */}
-              <div className="px-6 py-3.5 border-t border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+              <div className="px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   {detailUser.id !== currentUser?.id && (
                     <>
@@ -569,11 +664,10 @@ export default function UserRoleManagementPage() {
                         type="button"
                         variant="outline"
                         size="sm"
-                        icon={detailUser.banned ? UserCheck : Ban}
                         className={
                           detailUser.banned
-                            ? 'text-emerald-600 border-emerald-200 hover:bg-emerald-50'
-                            : 'text-amber-600 border-amber-200 hover:bg-amber-50'
+                            ? 'text-emerald-600 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30 hover:bg-emerald-50 dark:hover:bg-emerald-500/15'
+                            : 'text-amber-600 dark:text-amber-300 border-amber-200 dark:border-amber-500/30 hover:bg-amber-50 dark:hover:bg-amber-500/15'
                         }
                         onClick={() => {
                           const target = detailUser;
@@ -587,8 +681,7 @@ export default function UserRoleManagementPage() {
                         type="button"
                         variant="outline"
                         size="sm"
-                        icon={Trash2}
-                        className="text-rose-600 border-rose-200 hover:bg-rose-50"
+                        className="text-rose-600 dark:text-rose-300 border-rose-200 dark:border-rose-500/30 hover:bg-rose-50 dark:hover:bg-rose-500/15"
                         onClick={() => {
                           const target = detailUser;
                           setDetailUser(null);
@@ -614,14 +707,13 @@ export default function UserRoleManagementPage() {
                     type="button"
                     variant="primary"
                     size="sm"
-                    icon={Edit2}
                     onClick={() => {
                       const target = detailUser;
                       setDetailUser(null);
                       handleOpenEdit(target);
                     }}
                   >
-                    Edit User
+                    Edit
                   </Button>
                 </div>
               </div>
@@ -631,28 +723,28 @@ export default function UserRoleManagementPage() {
 
         {/* Modal: Add or Edit User */}
         {isModalOpen && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]">
-            <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-xl bg-white opacity-100 border border-slate-200 shadow-2xl overflow-hidden font-sans">
-              <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/60 dark:bg-black/80">
+            <div className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-lg bg-white dark:bg-[#0E131D] opacity-100 border border-slate-200 dark:border-[#28354E] shadow-lg dark:shadow-[0_12px_32px_rgba(0,0,0,0.65)] dark:ring-1 dark:ring-white/[0.06] overflow-hidden font-sans">
+              <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/70 dark:bg-slate-900/70">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-lg bg-blue-50 text-[#1E40AF] flex items-center justify-center">
+                  <div className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-500/15 text-[#1E40AF] dark:text-blue-400 flex items-center justify-center">
                     <UserPlus className="w-5 h-5" />
                   </div>
                   <div>
-                    <h3 className="font-bold text-slate-900 text-sm">
-                      {editingUser ? 'Edit User' : 'Add User'}
+                    <h3 className="font-bold text-slate-900 dark:text-white text-sm">
+                      {editingUser ? 'Edit User' : 'Create New User'}
                     </h3>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
                       {editingUser
-                        ? 'Update user details, assigned team, and additional roles.'
-                        : 'Pre-register a user for Google sign-in and assign their team and additional roles.'}
+                        ? 'Update user details and assigned team.'
+                        : 'Enter user details and assign a team.'}
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-md hover:bg-slate-100 transition-colors cursor-pointer"
+                  className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -661,7 +753,7 @@ export default function UserRoleManagementPage() {
               <div className="flex-1 overflow-y-auto p-6 space-y-4">
 
               {modalError && (
-                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-start gap-2">
+                <div className="p-3 rounded-xl bg-red-50 dark:bg-red-500/15 border border-red-200 dark:border-red-500/30 text-red-700 dark:text-red-300 text-xs flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
                   <span>{modalError}</span>
                 </div>
@@ -670,7 +762,7 @@ export default function UserRoleManagementPage() {
               <form onSubmit={handleSave} className="space-y-4 text-xs">
                 <div>
                   <Input
-                    label="Full Name *"
+                    label="Full Name"
                     required
                     value={formData.name}
                     onChange={(e) => setFormData({ ...formData, name: e.target.value })}
@@ -680,7 +772,7 @@ export default function UserRoleManagementPage() {
 
                 <div>
                   <Input
-                    label="Google Email Address *"
+                    label="Google Email Address"
                     type="email"
                     required
                     disabled={Boolean(editingUser)}
@@ -690,38 +782,30 @@ export default function UserRoleManagementPage() {
                   />
                 </div>
 
-                <div>
-                  <Input
-                    label="Phone Number (Optional)"
-                    value={formData.phoneNumber}
-                    onChange={(e) => setFormData({ ...formData, phoneNumber: e.target.value })}
-                    placeholder="+91 9876543210"
-                  />
-                </div>
-
                 {/* Single Team Assignment */}
-                <div className="space-y-1.5 pt-2 border-t border-slate-100">
-                  <label className="block text-xs font-bold text-slate-800 uppercase tracking-wider">
-                    Team
+                <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
+                    Team <span className="text-red-500">*</span>
                   </label>
-                  <p className="text-[11px] text-slate-500">
-                    Each member can belong to only one team and inherits that team&apos;s roles.
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Assign the user to a team.
                   </p>
                   <select
+                    required
                     value={formData.teamId}
                     onChange={(e) => setFormData({ ...formData, teamId: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#1E40AF]"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-[#1E40AF] dark:focus:border-blue-500"
                   >
-                    <option value="">No Team Assigned</option>
+                    <option value="">Select a team...</option>
                     {availableTeams.map((team) => (
                       <option key={team.id} value={team.id}>
-                        {team.name}
+                        {formatTeamName(team.name)}
                       </option>
                     ))}
                   </select>
                 </div>
 
-                <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-[#E2E8F0]">
+                <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-4 border-t border-slate-200 dark:border-slate-800">
                   <Button
                     type="button"
                     variant="outline"
@@ -733,14 +817,13 @@ export default function UserRoleManagementPage() {
                   <Button
                     type="submit"
                     variant="primary"
-                    icon={modalLoading ? Loader2 : Save}
                     disabled={modalLoading}
                   >
                     {modalLoading
                       ? 'Saving...'
                       : editingUser
-                        ? 'Save Changes'
-                        : 'Register User'}
+                        ? 'Save'
+                        : 'Create User'}
                   </Button>
                 </div>
               </form>

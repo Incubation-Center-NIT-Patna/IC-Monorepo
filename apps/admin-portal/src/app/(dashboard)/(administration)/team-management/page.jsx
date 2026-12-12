@@ -39,21 +39,40 @@ import {
 const TEAM_SECTIONS = [
   { id: 'ALL', label: 'All Teams' },
   { id: 'OPERATIONAL', label: 'Operational' },
-  { id: 'GLOBAL', label: 'Global Executive' },
+  { id: 'GLOBAL', label: 'Executive' },
   { id: 'FACULTY', label: 'Faculty Team' },
 ];
 
 const POSITION_PRESETS = {
   OPERATIONAL: ['Lead', 'Co-Lead', 'Member'],
-  GLOBAL: ['Club Secretary', 'Joint Secretary', 'Coordinator', 'Co-Coordinator', 'Member'],
-  FACULTY: ['Professor-In-Charge', 'Faculty Advisor', 'Faculty Mentor'],
+  GLOBAL: [
+    'President',
+    'Vice President',
+    'Secretary',
+    'Club Secretary',
+    'Joint Secretary',
+    'Treasurer',
+    'Coordinator',
+    'Co-Coordinator',
+    'Member',
+  ],
+  FACULTY: ['Professor-In-Charge', 'Faculty Advisor', 'Faculty Mentor', 'Member'],
 };
 
 const TEAM_ADMIN_POSITIONS = new Set([
   'lead',
   'co-lead',
+  'colead',
+  'president',
+  'vice president',
+  'secretary',
   'club secretary',
+  'joint secretary',
+  'treasurer',
   'coordinator',
+  'co-coordinator',
+  'professor-in-charge',
+  'faculty advisor',
 ]);
 
 const RESOURCE_ACCESS_OPTIONS = [
@@ -73,19 +92,6 @@ const RESOURCE_ACCESS_OPTIONS = [
       'induction_account:read:any',
       'induction_account:create:any',
       'induction_account:update:any',
-    ],
-  },
-  {
-    id: 'teams',
-    label: 'Teams',
-    icon: Shield,
-    keys: [
-      'team:read:any',
-      'team:create:any',
-      'team:update:any',
-      'team:delete:any',
-      'team:assign:any',
-      'user:read:any',
     ],
   },
   {
@@ -135,16 +141,14 @@ function getTeamResourceLabels(teamPermissions = []) {
 
 export default function TeamsManagementPage() {
   const router = useRouter();
-  const { isSuperAdmin, hasPermission } = useAuth();
-  const canManageAllTeams = isSuperAdmin || hasPermission(PERMISSIONS.MANAGE_TEAMS);
+  const { currentUser, isSuperAdmin, hasPermission } = useAuth();
+  const canManageAllTeams = isSuperAdmin;
   const [teams, setTeams] = useState([]);
   const [allUsers, setAllUsers] = useState([]);
   const [allRoles, setAllRoles] = useState([]);
   const [overview, setOverview] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [toast, setToast] = useState(null);
-  const [activeSection, setActiveSection] = useState('ALL');
-  const [searchQuery, setSearchQuery] = useState('');
 
   // Create / Edit Modal
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -162,11 +166,13 @@ export default function TeamsManagementPage() {
   const [modalError, setModalError] = useState('');
 
   const [deleteConfirmTeam, setDeleteConfirmTeam] = useState(null);
+  const [memberRequests, setMemberRequests] = useState([]);
+  const [processingRequestId, setProcessingRequestId] = useState(null);
 
   const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [teamsList, usersRes, rolesRes, overviewRes] = await Promise.all([
+      const [teamsList, usersRes, rolesRes, overviewRes, requestsList] = await Promise.all([
         TeamService.getTeams(),
         canManageAllTeams
           ? apiClient.get('/users?limit=100').catch(() => ({ users: [] }))
@@ -175,47 +181,85 @@ export default function TeamsManagementPage() {
           ? apiClient.get('/roles').catch(() => ({ roles: [] }))
           : Promise.resolve({ roles: [] }),
         TeamService.getOverview().catch(() => null),
+        isSuperAdmin
+          ? TeamService.getMemberRequests({ status: 'PENDING' }).catch(() => [])
+          : Promise.resolve([]),
       ]);
       setTeams(Array.isArray(teamsList) ? teamsList : teamsList?.teams || []);
       setAllUsers(usersRes?.users || []);
       setAllRoles(rolesRes?.roles || []);
       if (overviewRes) setOverview(overviewRes);
+      setMemberRequests(requestsList || []);
     } catch (err) {
       console.error('Failed to load teams data:', err);
       setToast({ type: 'error', message: 'Failed to load teams and members.' });
     } finally {
       setIsLoading(false);
     }
-  }, [canManageAllTeams]);
+  }, [canManageAllTeams, isSuperAdmin]);
+
+  const handleApproveMemberRequest = async (requestId) => {
+    setProcessingRequestId(requestId);
+    try {
+      const res = await TeamService.approveMemberRequest(requestId);
+      setToast({ type: 'success', message: res?.message || 'Request approved.' });
+      await loadData();
+    } catch (err) {
+      setToast({
+        type: 'error',
+        message: err?.response?.data?.error || err?.message || 'Failed to approve request.',
+      });
+    } finally {
+      setProcessingRequestId(null);
+    }
+  };
+
+  const handleRejectMemberRequest = async (requestId) => {
+    setProcessingRequestId(requestId);
+    try {
+      const res = await TeamService.rejectMemberRequest(requestId);
+      setToast({ type: 'success', message: res?.message || 'Request rejected.' });
+      await loadData();
+    } catch (err) {
+      setToast({
+        type: 'error',
+        message: err?.response?.data?.error || err?.message || 'Failed to reject request.',
+      });
+    } finally {
+      setProcessingRequestId(null);
+    }
+  };
 
   useEffect(() => {
+    if (!isSuperAdmin) {
+      const directTeamId = currentUser?.teams?.[0]?.id;
+      if (directTeamId) {
+        router.replace(`/team-management/${directTeamId}`);
+        return;
+      }
+    }
     loadData();
-  }, [loadData]);
+  }, [isSuperAdmin, currentUser, router, loadData]);
 
-  const filteredTeams = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return teams.filter((t) => {
-      const matchesSection =
-        activeSection === 'ALL' || (t.type || 'OPERATIONAL') === activeSection;
-      if (!matchesSection) return false;
-      if (!q) return true;
-      return (
-        t.name?.toLowerCase().includes(q) ||
-        t.members?.some(
-          (m) =>
-            m.name?.toLowerCase().includes(q) ||
-            m.email?.toLowerCase().includes(q)
-        )
-      );
-    });
-  }, [teams, activeSection, searchQuery]);
+  useEffect(() => {
+    if (!isSuperAdmin && !isLoading && teams.length > 0) {
+      const myTeam = teams.find((t) =>
+        (t.members || []).some((m) => m.id === currentUser?.id)
+      ) || teams[0];
+      if (myTeam?.id) {
+        router.replace(`/team-management/${myTeam.id}`);
+      }
+    }
+  }, [isSuperAdmin, isLoading, teams, currentUser, router]);
 
-  const handleOpenCreate = (defaultSection = 'OPERATIONAL') => {
+  const filteredTeams = teams;
+
+  const handleOpenCreate = () => {
     setEditingTeam(null);
     setFormData({
       name: '',
       description: '',
-      type: defaultSection === 'ALL' ? 'OPERATIONAL' : defaultSection,
+      type: 'OPERATIONAL',
       roleId: '',
       leadUserId: '',
       coLead1UserId: '',
@@ -342,10 +386,34 @@ export default function TeamsManagementPage() {
   };
 
   const sectionBadge = (type) => {
-    if (type === 'GLOBAL') return { label: 'Global Executive', variant: 'purple' };
+    if (type === 'GLOBAL') return { label: 'Executive', variant: 'purple' };
     if (type === 'FACULTY') return { label: 'Faculty Team', variant: 'amber' };
     return { label: 'Operational', variant: 'blue' };
   };
+
+  if (!isSuperAdmin) {
+    return (
+      <ProtectedRoute requiredPermission={PERMISSIONS.MANAGE_TEAMS} allowTeamAdmin>
+        <div className="flex flex-col items-center justify-center py-20 bg-white dark:bg-[#0B0D13] rounded-lg border border-slate-200 dark:border-[#1B202C]">
+          {isLoading || teams.length > 0 || currentUser?.teams?.[0]?.id ? (
+            <>
+              <Loader2 className="w-8 h-8 animate-spin text-[#1E40AF] dark:text-blue-400" />
+              <p className="text-xs text-slate-500 dark:text-slate-300 mt-3 font-semibold">
+                Opening your team workspace...
+              </p>
+            </>
+          ) : (
+            <>
+              <Users2 className="w-10 h-10 text-slate-400 dark:text-slate-500 mb-2" />
+              <p className="text-xs text-slate-600 dark:text-slate-200 font-semibold">
+                You are not assigned as a Lead or Co-Lead of any team.
+              </p>
+            </>
+          )}
+        </div>
+      </ProtectedRoute>
+    );
+  }
 
   return (
     <ProtectedRoute requiredPermission={PERMISSIONS.MANAGE_TEAMS} allowTeamAdmin>
@@ -355,11 +423,7 @@ export default function TeamsManagementPage() {
         <PageHeader
           icon={Users2}
           title="Teams & Access Management"
-          description={
-            overview
-              ? `${overview.totalTeams ?? 0} Teams · ${overview.totalMembers ?? 0} Members · ${overview.totalLeads ?? 0} Leads — Click any team to manage members.`
-              : 'Manage teams, leadership, and assigned resource roles. Click any team to manage members.'
-          }
+          description="Manage teams, members, and access permissions."
           actions={
             <div className="flex items-center gap-2">
               <TableActionButton
@@ -378,173 +442,173 @@ export default function TeamsManagementPage() {
                   tone="primary"
                   size="md"
                   tooltipSide="bottom"
-                  onClick={() => handleOpenCreate(activeSection)}
+                  onClick={() => handleOpenCreate()}
                 />
               )}
             </div>
           }
         />
 
-        {/* Filter Tabs + Search */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {TEAM_SECTIONS.map((sec) => {
-              const count =
-                sec.id === 'ALL'
-                  ? teams.length
-                  : teams.filter((t) => (t.type || 'OPERATIONAL') === sec.id).length;
-              const active = activeSection === sec.id;
-              return (
-                <button
-                  key={sec.id}
-                  type="button"
-                  onClick={() => setActiveSection(sec.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
-                    active
-                      ? 'bg-[#1E40AF] text-white shadow-xs'
-                      : 'bg-white border border-[#E2E8F0] text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  <span>{sec.label}</span>
-                  <span
-                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
-                      active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
-                    }`}
-                  >
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+        {isSuperAdmin && memberRequests.length > 0 && (
+          <Card
+            padding="p-0"
+            className="overflow-hidden border border-slate-200 dark:border-[#1B202C] rounded-lg"
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-[#1B202C] flex items-center justify-between bg-slate-50/80 dark:bg-[#07090E]">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-500" />
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-white">
+                  Pending Member Requests ({memberRequests.length})
+                </h3>
+              </div>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Requests submitted by Team Leads &amp; Co-Leads
+              </span>
+            </div>
+            <div className="divide-y divide-slate-200 dark:divide-[#1B202C]">
+              {memberRequests.map((req) => {
+                const isDelete = req.type === 'DELETE_MEMBER' || req.type === 'REMOVE_MEMBER';
+                const isCreateNew = req.type === 'ADD_NEW' || req.type === 'CREATE_AND_ADD_MEMBER';
+                const targetLabel =
+                  req.targetUser?.name ||
+                  req.targetUser?.email ||
+                  req.payload?.name ||
+                  req.payload?.email ||
+                  'Member';
+                const targetEmail = req.targetUser?.email || req.payload?.email;
+                const positionLabel = req.payload?.position;
+                const busy = processingRequestId === req.id;
 
-          <div className="relative w-full sm:w-64 shrink-0">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search teams or members..."
-              className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#1E40AF]"
-            />
-          </div>
-        </div>
+                return (
+                  <div
+                    key={req.id}
+                    className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-[#0B0D13]"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant={isDelete ? 'red' : 'emerald'} size="xs">
+                          {isDelete
+                            ? 'Delete Member'
+                            : isCreateNew
+                              ? 'New User + Add'
+                              : 'Add Member'}
+                        </Badge>
+                        <span className="text-xs font-bold text-slate-900 dark:text-white">
+                          {targetLabel}
+                        </span>
+                        {targetEmail && targetEmail !== targetLabel && (
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                            ({targetEmail})
+                          </span>
+                        )}
+                        <Badge variant="blue" size="xs">
+                          {req.team?.name === 'Executive & Global Leadership'
+                            ? 'Executive'
+                            : req.team?.name || 'Team'}
+                        </Badge>
+                        {positionLabel && !isDelete && (
+                          <Badge variant="slate" size="xs">
+                            {positionLabel}
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Requested by {req.requestedBy?.name || req.requestedBy?.email || 'Team Lead'}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => handleApproveMemberRequest(req.id)}
+                      >
+                        {busy ? 'Processing...' : 'Approve'}
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => handleRejectMemberRequest(req.id)}
+                      >
+                        Reject
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+        )}
 
         {/* Teams Tabular View */}
         {isLoading ? (
-          <div className="flex flex-col items-center justify-center py-16 bg-white rounded-xl border border-[#E2E8F0]">
-            <Loader2 className="w-8 h-8 animate-spin text-[#1E40AF]" />
-            <p className="text-xs text-slate-500 mt-3 font-semibold">Loading teams...</p>
+          <div className="flex flex-col items-center justify-center py-16 bg-white dark:bg-[#0B0D13] rounded-lg border border-slate-200 dark:border-[#1B202C]">
+            <Loader2 className="w-8 h-8 animate-spin text-[#1E40AF] dark:text-blue-400" />
+            <p className="text-xs text-slate-500 dark:text-slate-300 mt-3 font-semibold">Loading teams...</p>
           </div>
         ) : filteredTeams.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16 bg-white rounded-xl border border-[#E2E8F0] text-center p-6">
-            <Users2 className="w-12 h-12 text-slate-300 mb-3" />
-            <h3 className="text-sm font-bold text-slate-800">No teams found</h3>
-            <p className="text-xs text-slate-500 max-w-sm mt-1 mb-4">
+          <div className="flex flex-col items-center justify-center py-16 bg-white dark:bg-[#0B0D13] rounded-lg border border-slate-200 dark:border-[#1B202C] text-center p-6">
+            <Users2 className="w-12 h-12 text-slate-300 dark:text-slate-600 mb-3" />
+            <h3 className="text-sm font-bold text-slate-800 dark:text-white">No teams found</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-300 max-w-sm mt-1 mb-4">
               Create a team dynamically to assign members, Leads/Co-Leads, and resource access.
             </p>
             <Button
               variant="primary"
               size="sm"
               icon={Plus}
-              onClick={() => handleOpenCreate(activeSection)}
+              onClick={() => handleOpenCreate()}
             >
               Create Team
             </Button>
           </div>
         ) : (
-          <Card className="bg-white border border-[#E2E8F0] shadow-2xs overflow-hidden">
+          <Card className="bg-white dark:bg-[#0B0D13] border border-slate-200 dark:border-[#1B202C] shadow-2xs overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="bg-slate-50/80 border-b border-[#E2E8F0] text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                  <tr className="bg-slate-50 dark:bg-[#07090E] border-b border-slate-200 dark:border-[#1B202C] text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
                     <th className="py-3 px-4">Team Name</th>
-                    <th className="py-3 px-4">Section</th>
                     <th className="py-3 px-4">Lead</th>
                     <th className="py-3 px-4">Total Members</th>
-                    <th className="py-3 px-4">Assigned Role</th>
-                    {canManageAllTeams && <th className="py-3 px-4 text-center">Actions</th>}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
+                <tbody className="divide-y divide-slate-200 dark:divide-[#1B202C] text-xs">
                   {filteredTeams.map((team) => {
-                    const secInfo = sectionBadge(team.type);
                     const members = team.members || [];
-                    const teamRoles = team.roles || [];
                     return (
                       <tr
                         key={team.id}
                         onClick={() => router.push(`/team-management/${team.id}`)}
-                        className="hover:bg-blue-50/40 transition-colors cursor-pointer group"
+                        className="hover:bg-slate-50/80 dark:hover:bg-[#121622] transition-colors cursor-pointer group"
                       >
                         <td className="py-3.5 px-4">
                           <div className="min-w-[200px]">
-                            <div className="font-bold text-slate-900 text-sm group-hover:text-[#1E40AF] transition-colors">
-                              {team.name}
+                            <div className="font-bold text-slate-900 dark:text-white text-sm group-hover:text-[#1E40AF] dark:group-hover:text-blue-400 transition-colors">
+                              {team.name === 'Executive & Global Leadership' ? 'Executive' : team.name}
                             </div>
-                            <div className="text-[11px] text-slate-500 line-clamp-1">
-                              {team.description || 'Click to open team members & roles'}
+                            <div className="text-[11px] text-slate-500 dark:text-slate-300 line-clamp-1">
+                              {team.description || 'Click to manage team info & members'}
                             </div>
                           </div>
                         </td>
-                        <td className="py-3.5 px-4 whitespace-nowrap">
-                          <Badge variant={secInfo.variant} size="xs">
-                            {secInfo.label}
-                          </Badge>
-                        </td>
                         <td className="py-3.5 px-4">
-                          <div className="text-xs text-slate-800 font-semibold">
+                          <div className="text-xs text-slate-800 dark:text-white font-semibold">
                             {team.leadName || '—'}
                           </div>
                           {team.coLeadName && (
-                            <div className="text-[11px] text-slate-500">
+                            <div className="text-[11px] text-slate-500 dark:text-slate-300">
                               Co: {team.coLeadName}
                             </div>
                           )}
                         </td>
                         <td className="py-3.5 px-4">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold text-xs">
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-[#121622] border border-transparent dark:border-[#263047] text-slate-700 dark:text-white font-bold text-xs">
                             {members.length}
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 max-w-[220px]">
-                          {teamRoles.length > 0 ? (
-                            <div className="flex flex-wrap gap-1">
-                              {teamRoles.slice(0, 3).map((r) => (
-                                <Badge key={r.id} variant="purple" size="xs">
-                                  {r.name}
-                                </Badge>
-                              ))}
-                              {teamRoles.length > 3 && (
-                                <Badge variant="slate" size="xs">
-                                  +{teamRoles.length - 3}
-                                </Badge>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-[11px] text-slate-400 italic">No role assigned</span>
-                          )}
-                        </td>
-                        {canManageAllTeams && (
-                          <td
-                            className="py-3.5 px-4 text-center whitespace-nowrap"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <div className="inline-flex items-center justify-center gap-1.5">
-                              <TableActionButton
-                                icon={Edit2}
-                                label="Edit"
-                                onClick={() => handleOpenEdit(team)}
-                              />
-                              <TableActionButton
-                                icon={Trash2}
-                                label="Delete"
-                                tone="danger"
-                                onClick={() => setDeleteConfirmTeam(team)}
-                              />
-                            </div>
-                          </td>
-                        )}
                       </tr>
                     );
                   })}
@@ -556,25 +620,25 @@ export default function TeamsManagementPage() {
 
         {/* Create / Edit Team Modal */}
         {isModalOpen && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]">
-            <div className="bg-white opacity-100 rounded-xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col border border-slate-200 overflow-hidden">
-              <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/60 dark:bg-black/80">
+            <div className="bg-white dark:bg-[#0E131D] opacity-100 rounded-lg shadow-lg dark:shadow-[0_12px_32px_rgba(0,0,0,0.65)] dark:ring-1 dark:ring-white/[0.06] w-full max-w-2xl max-h-[90vh] flex flex-col border border-slate-200 dark:border-[#28354E] overflow-hidden">
+              <div className="px-6 py-4 border-b border-slate-200 dark:border-[#1E273B] flex items-center justify-between bg-slate-50/50 dark:bg-[#090D14]">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-lg bg-blue-50 text-[#1E40AF] flex items-center justify-center">
+                  <div className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-500/15 text-[#1E40AF] dark:text-blue-400 flex items-center justify-center">
                     <Users2 className="w-5 h-5" />
                   </div>
                   <div>
-                    <h3 className="font-bold text-slate-900 text-sm">
+                    <h3 className="font-bold text-slate-900 dark:text-white text-sm">
                       {editingTeam ? 'Edit Team' : 'Add Team'}
                     </h3>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
                       Configure team details, assigned team role, and leadership.
                     </p>
                   </div>
                 </div>
                 <button
                   onClick={() => setIsModalOpen(false)}
-                  className="text-slate-400 hover:text-slate-700 p-1.5 rounded-md hover:bg-slate-100 cursor-pointer"
+                  className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -582,7 +646,7 @@ export default function TeamsManagementPage() {
 
               <form onSubmit={handleSaveTeam} className="flex-1 overflow-y-auto p-6 space-y-5">
                 {modalError && (
-                  <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-lg flex items-center gap-2">
+                  <div className="p-3 bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs rounded-lg flex items-center gap-2">
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{modalError}</span>
                   </div>
@@ -591,7 +655,7 @@ export default function TeamsManagementPage() {
                 {/* 1. Basic Info */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                       Team Name <span className="text-rose-500">*</span>
                     </label>
                     <Input
@@ -603,21 +667,21 @@ export default function TeamsManagementPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                       Section
                     </label>
                     <select
                       value={formData.type}
                       onChange={(e) => setFormData({ ...formData, type: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#1E40AF]"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-[#1E40AF] dark:focus:border-blue-500"
                     >
                       <option value="OPERATIONAL">Operational Team</option>
-                      <option value="GLOBAL">Global Executive</option>
+                      <option value="GLOBAL">Executive</option>
                       <option value="FACULTY">Faculty Team</option>
                     </select>
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                       Description
                     </label>
                     <Input
@@ -631,16 +695,16 @@ export default function TeamsManagementPage() {
 
                 {/* 2. Team Role (Select Only One) */}
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     Team Role (Assigned to Whole Team)
                   </label>
-                  <p className="text-[11px] text-slate-500 mb-1.5">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
                     All members of this team inherit this role automatically.
                   </p>
                   <select
                     value={formData.roleId}
                     onChange={(e) => setFormData({ ...formData, roleId: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#1E40AF]"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-[#1E40AF] dark:focus:border-blue-500"
                   >
                     <option value="">No team role selected</option>
                     {allRoles.map((role) => (
@@ -653,19 +717,19 @@ export default function TeamsManagementPage() {
                 </div>
 
                 {/* 3. Team Leadership (1 Lead, 1 Co-Lead, optional Co-Lead 2) */}
-                <div className="space-y-3 pt-2 border-t border-slate-100">
+                <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
                   <div>
-                    <label className="block text-xs font-bold text-slate-800 uppercase tracking-wider">
+                    <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
                       Team Leadership
                     </label>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
                       Assign 1 Lead and Co-Leads (Co-Lead 2 is optional). Regular members can be added on the team details page.
                     </p>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                         Team Lead
                       </label>
                       <select
@@ -673,7 +737,7 @@ export default function TeamsManagementPage() {
                         onChange={(e) =>
                           setFormData({ ...formData, leadUserId: e.target.value })
                         }
-                        className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#1E40AF]"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-[#1E40AF] dark:focus:border-blue-500"
                       >
                         <option value="">Select Lead</option>
                         {allUsers
@@ -694,7 +758,7 @@ export default function TeamsManagementPage() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                         Co-Lead 1
                       </label>
                       <select
@@ -702,7 +766,7 @@ export default function TeamsManagementPage() {
                         onChange={(e) =>
                           setFormData({ ...formData, coLead1UserId: e.target.value })
                         }
-                        className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#1E40AF]"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-[#1E40AF] dark:focus:border-blue-500"
                       >
                         <option value="">Select Co-Lead 1</option>
                         {allUsers
@@ -723,7 +787,7 @@ export default function TeamsManagementPage() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                         Co-Lead 2 (Optional)
                       </label>
                       <select
@@ -731,7 +795,7 @@ export default function TeamsManagementPage() {
                         onChange={(e) =>
                           setFormData({ ...formData, coLead2UserId: e.target.value })
                         }
-                        className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#1E40AF]"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-[#1E40AF] dark:focus:border-blue-500"
                       >
                         <option value="">Select Co-Lead 2</option>
                         {allUsers
@@ -754,7 +818,7 @@ export default function TeamsManagementPage() {
                 </div>
 
                 {/* Footer */}
-                <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-2.5">
+                <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2.5">
                   <Button
                     type="button"
                     variant="outline"
@@ -768,13 +832,12 @@ export default function TeamsManagementPage() {
                     type="submit"
                     variant="primary"
                     size="sm"
-                    icon={modalLoading ? Loader2 : Save}
                     disabled={modalLoading}
                   >
                     {modalLoading
                       ? 'Saving...'
                       : editingTeam
-                      ? 'Update Team'
+                      ? 'Save'
                       : 'Create Team'}
                   </Button>
                 </div>

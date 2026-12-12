@@ -2,12 +2,16 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { prisma } from "@repo/database";
 import { TeamPermissions } from "@repo/rbac";
+import { isAllowedGoogleEmail } from "@repo/auth/server";
 import { requireAuth } from "../../middleware/auth";
+import { requireAdmin } from "../../middleware/adminAuth";
 import { authorize } from "../../middleware/rbac";
 import {
   canManageTeamMember,
   getPositionRank,
+  getVisibleActivityLogScope,
   hasPermission,
+  hasSystemRole,
   isSystemPrivileged,
 } from "../../middleware/team-rbac";
 import { permissionService } from "../../rbac";
@@ -74,10 +78,312 @@ const updateMemberPositionSchema = z.object({
 });
 
 export const teamsRoutes: FastifyPluginAsync = async (app) => {
+  const isSuperAdminUser = (userId: string) =>
+    hasSystemRole(userId, ["super admin", "super_admin"]);
+
+  async function syncTeamRolesToLeadership(teamId: string, roleIds?: string[]) {
+    const effectiveRoleIds =
+      roleIds !== undefined
+        ? roleIds
+        : (
+            await prisma.teamRole.findMany({
+              where: { teamId },
+              select: { roleId: true },
+            })
+          ).map((tr) => tr.roleId);
+
+    if (effectiveRoleIds.length === 0) return;
+
+    const teamMembers = await prisma.teamMember.findMany({
+      where: { teamId },
+      select: { userId: true, position: true },
+    });
+    const leaderUserIds = teamMembers
+      .filter((m) => getPositionRank(m.position) >= 2)
+      .map((m) => m.userId);
+
+    if (leaderUserIds.length === 0) return;
+
+    await prisma.userRole.createMany({
+      data: leaderUserIds.flatMap((userId) =>
+        effectiveRoleIds.map((roleId) => ({ userId, roleId })),
+      ),
+      skipDuplicates: true,
+    });
+  }
+
   app.addHook("preHandler", requireAuth);
 
   // Nested routes for per-member CRUD permissions
   app.register(memberPermissionsRoutes, { prefix: "/:teamId/member-permissions" });
+
+  // 0a. GET /api/teams/member-requests - Pending/reviewed member add/delete requests
+  app.get("/member-requests", async (request, reply) => {
+    const actor = (request as any).user;
+    const { status = "PENDING", teamId } = (request.query || {}) as {
+      status?: string;
+      teamId?: string;
+    };
+
+    const privileged = await isSystemPrivileged(actor.id);
+    const where: any = {};
+    if (status && status.toUpperCase() !== "ALL") {
+      where.status = status.toUpperCase();
+    }
+
+    if (!privileged) {
+      const memberships = await prisma.teamMember.findMany({
+        where: { userId: actor.id },
+        select: { teamId: true, position: true },
+      });
+      const managedTeamIds = memberships
+        .filter((m) => getPositionRank(m.position) >= 2)
+        .map((m) => m.teamId);
+
+      if (managedTeamIds.length === 0) {
+        return reply.status(403).send({
+          error: "Forbidden: Only Super Admin or Team Leads/Co-Leads can view member requests.",
+        });
+      }
+
+      if (teamId) {
+        if (!managedTeamIds.includes(teamId)) {
+          return reply.status(403).send({ error: "Forbidden: You do not manage this team." });
+        }
+        where.teamId = teamId;
+      } else {
+        where.teamId = { in: managedTeamIds };
+      }
+    } else if (teamId) {
+      where.teamId = teamId;
+    }
+
+    const requests = await prisma.teamMemberRequest.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      take: 100,
+      include: {
+        team: { select: { id: true, name: true } },
+        requestedBy: { select: { id: true, name: true, email: true } },
+        reviewedBy: { select: { id: true, name: true, email: true } },
+      },
+    });
+
+    const targetIds = Array.from(
+      new Set(requests.map((r) => r.targetUserId).filter(Boolean) as string[]),
+    );
+    const targetUsers = targetIds.length
+      ? await prisma.user.findMany({
+          where: { id: { in: targetIds } },
+          select: { id: true, name: true, email: true },
+        })
+      : [];
+    const targetMap = new Map(targetUsers.map((u) => [u.id, u]));
+
+    return reply.send({
+      requests: requests.map((r) => ({
+        ...r,
+        targetUser: r.targetUserId ? targetMap.get(r.targetUserId) || null : null,
+      })),
+    });
+  });
+
+  // 0b. POST /api/teams/member-requests/:requestId/approve (Super Admin only)
+  app.post(
+    "/member-requests/:requestId/approve",
+    { preHandler: [requireAdmin] },
+    async (request, reply) => {
+      const { requestId } = request.params as { requestId: string };
+      const actor = (request as any).user;
+
+      const reqRecord = await prisma.teamMemberRequest.findUnique({
+        where: { id: requestId },
+        include: { team: { select: { id: true, name: true } } },
+      });
+      if (!reqRecord) {
+        return reply.status(404).send({ error: "Request not found" });
+      }
+      if (reqRecord.status !== "PENDING") {
+        return reply.status(400).send({ error: `Request is already ${reqRecord.status.toLowerCase()}.` });
+      }
+
+      const payload = (reqRecord.payload || {}) as Record<string, any>;
+
+      await prisma.$transaction(async (tx) => {
+        if (reqRecord.type === "ADD_NEW") {
+          const email = String(payload.email || "").trim().toLowerCase();
+          let user = await tx.user.findFirst({
+            where: { email: { equals: email, mode: "insensitive" } },
+          });
+          if (!user) {
+            user = await tx.user.create({
+              data: {
+                id: crypto.randomUUID(),
+                name: payload.name || email,
+                email,
+                emailVerified: true,
+                department: payload.department || null,
+                post: payload.post || null,
+                bio: payload.bio || null,
+                linkedin: payload.linkedin || null,
+                github: payload.github || null,
+                instagram: payload.instagram || null,
+                creationSource: "manual",
+              },
+            });
+          }
+          await tx.teamMember.deleteMany({
+            where: { userId: user.id, teamId: { not: reqRecord.teamId } },
+          });
+          await tx.teamMember.upsert({
+            where: { teamId_userId: { teamId: reqRecord.teamId, userId: user.id } },
+            create: {
+              teamId: reqRecord.teamId,
+              userId: user.id,
+              position: payload.position || "Member",
+            },
+            update: {
+              position: payload.position || "Member",
+            },
+          });
+          const roleIds: string[] = Array.isArray(payload.roleIds) ? payload.roleIds : [];
+          if (roleIds.length > 0) {
+            const validRoles = await tx.role.findMany({
+              where: { id: { in: roleIds }, name: { not: "Super Admin" } },
+              select: { id: true },
+            });
+            if (validRoles.length > 0) {
+              await tx.userRole.createMany({
+                data: validRoles.map((r) => ({ userId: user!.id, roleId: r.id })),
+                skipDuplicates: true,
+              });
+            }
+          }
+        } else if (reqRecord.type === "ADD_EXISTING" && reqRecord.targetUserId) {
+          await tx.teamMember.deleteMany({
+            where: { userId: reqRecord.targetUserId, teamId: { not: reqRecord.teamId } },
+          });
+          await tx.teamMember.upsert({
+            where: { teamId_userId: { teamId: reqRecord.teamId, userId: reqRecord.targetUserId } },
+            create: {
+              teamId: reqRecord.teamId,
+              userId: reqRecord.targetUserId,
+              position: payload.position || "Member",
+            },
+            update: {
+              position: payload.position || "Member",
+            },
+          });
+        } else if (reqRecord.type === "DELETE_MEMBER" && reqRecord.targetUserId) {
+          await tx.teamMember.deleteMany({
+            where: { teamId: reqRecord.teamId, userId: reqRecord.targetUserId },
+          });
+          await tx.permissionDelegation.updateMany({
+            where: { teamId: reqRecord.teamId, toUserId: reqRecord.targetUserId, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
+        }
+
+        await tx.teamMemberRequest.update({
+          where: { id: requestId },
+          data: {
+            status: "APPROVED",
+            reviewedById: actor.id,
+            reviewedAt: new Date(),
+          },
+        });
+
+        let approvalAction = `Approved ${reqRecord.type.toLowerCase().replace(/_/g, " ")} request for "${reqRecord.team.name}"`;
+        let approvalCategory = "Teams";
+        if (reqRecord.type === "ADD_NEW") {
+          approvalCategory = "Users";
+          approvalAction = `Approved & created user "${payload.name || payload.email}" (${payload.email}) in "${reqRecord.team.name}" as ${payload.position || "Member"}`;
+        } else if (reqRecord.type === "ADD_EXISTING") {
+          approvalAction = `Approved & added member to "${reqRecord.team.name}" as ${payload.position || "Member"}`;
+        } else if (reqRecord.type === "DELETE_MEMBER") {
+          approvalAction = `Approved & removed member from "${reqRecord.team.name}"`;
+        }
+
+        await tx.systemActivityLog.create({
+          data: {
+            userId: actor.id,
+            userName: actor.name || actor.email || "Super Admin",
+            userRole: "Super Admin",
+            action: approvalAction,
+            category: approvalCategory,
+            type: "user-action",
+            status: "Approved",
+            details: {
+              teamId: reqRecord.teamId,
+              requestId,
+              requestType: reqRecord.type,
+              targetUserId: reqRecord.targetUserId,
+              payload: payload as any,
+            },
+          },
+        });
+      });
+
+      (request as any).activityLogged = true;
+      return reply.send({ success: true, message: "Request approved." });
+    },
+  );
+
+  // 0c. POST /api/teams/member-requests/:requestId/reject (Super Admin only)
+  app.post(
+    "/member-requests/:requestId/reject",
+    { preHandler: [requireAdmin] },
+    async (request, reply) => {
+      const { requestId } = request.params as { requestId: string };
+      const actor = (request as any).user;
+      const body = (request.body || {}) as { reviewNote?: string };
+
+      const reqRecord = await prisma.teamMemberRequest.findUnique({
+        where: { id: requestId },
+        include: { team: { select: { id: true, name: true } } },
+      });
+      if (!reqRecord) {
+        return reply.status(404).send({ error: "Request not found" });
+      }
+      if (reqRecord.status !== "PENDING") {
+        return reply.status(400).send({ error: `Request is already ${reqRecord.status.toLowerCase()}.` });
+      }
+
+      await prisma.$transaction(async (tx) => {
+        await tx.teamMemberRequest.update({
+          where: { id: requestId },
+          data: {
+            status: "REJECTED",
+            reviewedById: actor.id,
+            reviewedAt: new Date(),
+            reviewNote: body.reviewNote?.trim() || null,
+          },
+        });
+
+        await tx.systemActivityLog.create({
+          data: {
+            userId: actor.id,
+            userName: actor.name || actor.email || "Super Admin",
+            userRole: "Super Admin",
+            action: `Rejected ${reqRecord.type === "ADD_NEW" ? "new user" : reqRecord.type === "DELETE_MEMBER" ? "member removal" : "member add"} request for "${reqRecord.team.name}"`,
+            category: reqRecord.type === "ADD_NEW" ? "Users" : "Teams",
+            type: "user-action",
+            status: "Rejected",
+            details: {
+              teamId: reqRecord.teamId,
+              requestId,
+              requestType: reqRecord.type,
+              targetUserId: reqRecord.targetUserId,
+              reviewNote: body.reviewNote?.trim() || null,
+            },
+          },
+        });
+      });
+
+      (request as any).activityLogged = true;
+      return reply.send({ success: true, message: "Request rejected." });
+    },
+  );
 
   // 0. GET /api/teams/overview - Organization-wide team overview stats
   app.get("/overview", async (request, reply) => {
@@ -123,6 +429,16 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
       ]);
 
       const teams = await prisma.team.findMany({
+        where:
+          privileged || canReadAllTeams
+            ? undefined
+            : {
+                members: {
+                  some: {
+                    userId: actor.id,
+                  },
+                },
+              },
         orderBy: [{ order: "asc" }, { createdAt: "asc" }],
         include: {
           members: {
@@ -133,14 +449,9 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
                   id: true,
                   name: true,
                   email: true,
-                  phoneNumber: true,
                   image: true,
                   department: true,
                   post: true,
-                  bio: true,
-                  linkedin: true,
-                  github: true,
-                  instagram: true,
                   banned: true,
                   roles: {
                     select: {
@@ -423,11 +734,11 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
-  // 3. POST /api/teams - Create a new team with permissions and members + positions
+  // 3. POST /api/teams - Create a new team (Super Admin only)
   app.post(
     "/",
     {
-      preHandler: [authorize({ permission: TeamPermissions.CREATE_ANY })],
+      preHandler: [requireAdmin],
     },
     async (request, reply) => {
       const parsed = createTeamSchema.safeParse(request.body);
@@ -556,6 +867,8 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
         });
       }
 
+      await syncTeamRolesToLeadership(team.id);
+
       await prisma.systemActivityLog.create({
         data: {
           userId: actor.id,
@@ -575,6 +888,7 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
         },
       });
 
+      (request as any).activityLogged = true;
       return reply.status(201).send({ success: true, team });
     },
   );
@@ -582,9 +896,6 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
   // 4. PUT /api/teams/:id - Update team details, permissions, and members + positions
   app.put(
     "/:id",
-    {
-      preHandler: [authorize({ permission: TeamPermissions.UPDATE_ANY })],
-    },
     async (request, reply) => {
       const { id } = request.params as { id: string };
       const parsed = updateTeamSchema.safeParse(request.body);
@@ -611,6 +922,35 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
         members,
       } = parsed.data;
       const actor = (request as any).user;
+      const [actorPrivileged, canUpdateAnyTeam] = await Promise.all([
+        isSystemPrivileged(actor.id),
+        hasPermission(actor.id, "team", "update"),
+      ]);
+
+      if (!actorPrivileged && !canUpdateAnyTeam) {
+        const actorMembership = existing.members.find((m) => m.userId === actor.id);
+        if (!actorMembership || getPositionRank(actorMembership.position) < 2) {
+          return reply.status(403).send({
+            error: "Forbidden: You do not have permission to update this team.",
+          });
+        }
+
+        const triesRestrictedField =
+          (name !== undefined && name !== existing.name) ||
+          type !== undefined ||
+          order !== undefined ||
+          roleIds !== undefined ||
+          permissionKeys !== undefined ||
+          memberUserIds !== undefined ||
+          members !== undefined;
+
+        if (triesRestrictedField) {
+          return reply.status(403).send({
+            error:
+              "Leads and Co-Leads can only edit the team description. Only Super Admin can modify team name, roles, or access.",
+          });
+        }
+      }
 
       if (roleIds && roleIds.length > 0) {
         const actorAuth = await permissionService.getAuthorizationContext(actor.id);
@@ -720,6 +1060,8 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
         }
       }
 
+      await syncTeamRolesToLeadership(id);
+
       await prisma.systemActivityLog.create({
         data: {
           userId: actor.id,
@@ -811,6 +1153,12 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
         });
       });
 
+      await syncTeamRolesToLeadership(
+        id,
+        validRoles.map((r) => r.id),
+      );
+
+      (request as any).activityLogged = true;
       return reply.send({
         success: true,
         roles: validRoles,
@@ -819,11 +1167,11 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
-  // 5. DELETE /api/teams/:id - Delete a team
+  // 5. DELETE /api/teams/:id - Delete a team (Super Admin only)
   app.delete(
     "/:id",
     {
-      preHandler: [authorize({ permission: TeamPermissions.DELETE_ANY })],
+      preHandler: [requireAdmin],
     },
     async (request, reply) => {
       const { id } = request.params as { id: string };
@@ -885,6 +1233,61 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
         }
       }
 
+      const isSuperAdminActor = await isSuperAdminUser(actor.id);
+      if (!isSuperAdminActor) {
+        const actorMembership = await prisma.teamMember.findUnique({
+          where: { teamId_userId: { teamId: id, userId: actor.id } },
+        });
+        const actorRank = actorMembership ? getPositionRank(actorMembership.position) : 0;
+        const requestedRank = getPositionRank(parsed.data.position);
+        if (requestedRank >= actorRank) {
+          return reply.status(403).send({
+            error: "Cannot add a member with a designation equal to or higher than your own.",
+          });
+        }
+
+        // Lead/Co-Lead addition requires Super Admin approval
+        for (const userId of parsed.data.userIds) {
+          const existingPending = await prisma.teamMemberRequest.findFirst({
+            where: { teamId: id, targetUserId: userId, type: "ADD_EXISTING", status: "PENDING" },
+          });
+          if (!existingPending) {
+            await prisma.teamMemberRequest.create({
+              data: {
+                teamId: id,
+                type: "ADD_EXISTING",
+                requestedById: actor.id,
+                targetUserId: userId,
+                payload: { position: parsed.data.position },
+              },
+            });
+          }
+        }
+        await prisma.systemActivityLog.create({
+          data: {
+            userId: actor.id,
+            userName: actor.name || actor.email || "Team Lead",
+            userRole: actor.role || "Lead",
+            action: `Requested to add ${parsed.data.userIds.length} member(s) to "${team.name}" as ${parsed.data.position}`,
+            category: "Teams",
+            type: "user-action",
+            status: "Pending",
+            details: {
+              teamId: id,
+              userIds: parsed.data.userIds,
+              position: parsed.data.position,
+              requestType: "ADD_EXISTING",
+            },
+          },
+        });
+        (request as any).activityLogged = true;
+        return reply.status(202).send({
+          success: true,
+          pendingApproval: true,
+          message: "Request sent to Super Admin for approval.",
+        });
+      }
+
       await prisma.$transaction(async (tx) => {
         for (const userId of parsed.data.userIds) {
           await tx.teamMember.deleteMany({
@@ -926,6 +1329,11 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
         });
       });
 
+      if (getPositionRank(parsed.data.position) >= 2) {
+        await syncTeamRolesToLeadership(id);
+      }
+
+      (request as any).activityLogged = true;
       return reply.send({ success: true, message: "Members assigned to team." });
     },
   );
@@ -964,7 +1372,33 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
           });
           if (!actorMembership || getPositionRank(actorMembership.position) < 2) {
             return reply.status(403).send({
-              error: "Forbidden: Only Super Admin, Developer, or Team Leads/Co-Leads can create and add members.",
+              error: "Forbidden: Only Super Admin or Team Leads/Co-Leads can create and add members.",
+            });
+          }
+        }
+
+        const actorMembership = await prisma.teamMember.findUnique({
+          where: { teamId_userId: { teamId: id, userId: actor.id } },
+        });
+        const actorRank = actorMembership ? getPositionRank(actorMembership.position) : 0;
+        const requestedRank = getPositionRank(parsed.data.position);
+        if (actorMembership && requestedRank >= actorRank) {
+          return reply.status(403).send({
+            error: "Cannot assign a designation equal to or higher than your own.",
+          });
+        }
+
+        if (parsed.data.roleIds.length > 0) {
+          const teamRoles = await prisma.teamRole.findMany({
+            where: { teamId: id },
+            select: { roleId: true },
+          });
+          const teamRoleIds = new Set(teamRoles.map((tr) => tr.roleId));
+          const unauthorizedRole = parsed.data.roleIds.find((rId) => !teamRoleIds.has(rId));
+          if (unauthorizedRole) {
+            return reply.status(403).send({
+              error:
+                "Leads and Co-Leads can only assign roles that this team currently holds. Personal accesses cannot be shared.",
             });
           }
         }
@@ -981,6 +1415,72 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
             error: "Only Super Admins can assign the Super Admin role.",
           });
         }
+      }
+
+      // Non-Super-Admin (including Leads, Co-Leads, and Developers) new member creation flows to Super Admin queue
+      if (!(await isSuperAdminUser(actor.id))) {
+        if (!isAllowedGoogleEmail(data.email)) {
+          return reply.status(400).send({
+            error: "Invalid email address. Please provide a valid Google email.",
+          });
+        }
+        const existingUser = await prisma.user.findFirst({
+          where: { email: { equals: data.email, mode: "insensitive" } },
+          select: { id: true },
+        });
+        if (existingUser) {
+          return reply.status(409).send({
+            error: "A user with this email already exists. Please use Add Existing User instead.",
+          });
+        }
+        const existingPending = await prisma.teamMemberRequest.findFirst({
+          where: {
+            teamId: id,
+            type: "ADD_NEW",
+            status: "PENDING",
+            payload: { path: ["email"], equals: data.email },
+          },
+        });
+        if (existingPending) {
+          return reply.status(409).send({
+            error: "A pending approval request for this email already exists.",
+          });
+        }
+        const createdRequest = await prisma.teamMemberRequest.create({
+          data: {
+            teamId: id,
+            type: "ADD_NEW",
+            requestedById: actor.id,
+            payload: data as any,
+          },
+        });
+        await prisma.systemActivityLog.create({
+          data: {
+            userId: actor.id,
+            userName: actor.name || actor.email || "Team Lead",
+            userRole: actor.role || "Lead",
+            action: `Requested new user "${data.name}" (${data.email}) for "${team.name}" as ${data.position}`,
+            category: "Users",
+            type: "user-action",
+            status: "Pending",
+            details: {
+              teamId: id,
+              requestId: createdRequest.id,
+              email: data.email,
+              name: data.name,
+              position: data.position,
+              department: data.department || null,
+              requestType: "ADD_NEW",
+            },
+          },
+        });
+        (request as any).activityLogged = true;
+        return reply.status(202).send({
+          success: true,
+          pendingApproval: true,
+          request: createdRequest,
+          message: `Request to add ${data.name} sent to Super Admin for approval.`,
+        });
       }
 
       const result = await prisma.$transaction(async (tx) => {
@@ -1056,8 +1556,8 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
             userId: actor.id,
             userName: actor.name || actor.email || "Administrator",
             userRole: actor.role || "Admin",
-            action: `${createdNewUser ? "Created user & added" : "Updated user & added"} ${user.name || user.email} to "${team.name}" as ${data.position}`,
-            category: "Teams",
+            action: `${createdNewUser ? "Created user" : "Updated & added user"} "${user.name || user.email}" (${user.email}) in "${team.name}" as ${data.position}`,
+            category: "Users",
             type: "user-action",
             status: "Completed",
             details: {
@@ -1073,6 +1573,7 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
         return { user, createdNewUser };
       });
 
+      (request as any).activityLogged = true;
       return reply.status(201).send({
         success: true,
         user: result.user,
@@ -1100,17 +1601,37 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
 
       const actorAuth = await permissionService.getAuthorizationContext(actor.id);
       if (!actorAuth.isSuperAdmin) {
-        const superAdminRole = await prisma.role.findUnique({
-          where: { name: "Super Admin" },
-        });
-        if (superAdminRole) {
-          const currentlyHasSuperAdmin = await prisma.userRole.findUnique({
-            where: { userId_roleId: { userId, roleId: superAdminRole.id } },
-          });
-          const wantsSuperAdmin = parsed.data.roleIds.includes(superAdminRole.id);
-          if (Boolean(currentlyHasSuperAdmin) !== wantsSuperAdmin) {
+        const [teamRoles, existingUserRoles] = await Promise.all([
+          prisma.teamRole.findMany({
+            where: { teamId: id },
+            select: { roleId: true },
+          }),
+          prisma.userRole.findMany({
+            where: { userId },
+            select: { roleId: true },
+          }),
+        ]);
+
+        const teamRoleIds = new Set(teamRoles.map((tr) => tr.roleId));
+        const existingRoleIds = new Set(existingUserRoles.map((ur) => ur.roleId));
+        const requestedRoleIds = new Set(parsed.data.roleIds);
+
+        // Leads and Co-Leads can ONLY assign roles that the team currently holds
+        for (const rId of requestedRoleIds) {
+          if (!existingRoleIds.has(rId) && !teamRoleIds.has(rId)) {
             return reply.status(403).send({
-              error: "Only Super Admins can assign or remove the Super Admin role.",
+              error:
+                "Leads and Co-Leads can only assign roles that this team currently holds. Personal accesses cannot be shared.",
+            });
+          }
+        }
+
+        // Leads and Co-Leads cannot strip personal roles that were granted outside the team
+        for (const rId of existingRoleIds) {
+          if (!requestedRoleIds.has(rId) && !teamRoleIds.has(rId)) {
+            return reply.status(403).send({
+              error:
+                "Leads and Co-Leads cannot remove personal roles that were not granted through this team.",
             });
           }
         }
@@ -1155,6 +1676,25 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
         return reply.status(403).send({ error: check.reason || "Forbidden" });
       }
 
+      if (!(await isSystemPrivileged(actor.id))) {
+        const actorMembership = await prisma.teamMember.findUnique({
+          where: { teamId_userId: { teamId: id, userId: actor.id } },
+        });
+        const actorRank = actorMembership ? getPositionRank(actorMembership.position) : 0;
+        const requestedRank = getPositionRank(parsed.data.position);
+        // Leads (rank >= 3) can assign any team position up to Lead; Co-Leads (rank 2) can only assign lower ranks (e.g. Member)
+        const exceedsAllowed =
+          actorRank >= 3 ? requestedRank > actorRank : requestedRank >= actorRank;
+        if (exceedsAllowed) {
+          return reply.status(403).send({
+            error:
+              actorRank >= 3
+                ? "Cannot assign a designation higher than Lead."
+                : "Co-Leads can only assign Member or lower positions.",
+          });
+        }
+      }
+
       const membership = await prisma.teamMember.findUnique({
         where: { teamId_userId: { teamId: id, userId } },
       });
@@ -1197,6 +1737,11 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
         return res;
       });
 
+      if (getPositionRank(updated.position) >= 2) {
+        await syncTeamRolesToLeadership(id);
+      }
+
+      (request as any).activityLogged = true;
       return reply.send({
         success: true,
         member: {
@@ -1229,6 +1774,55 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
         },
       });
 
+      // Non-Super-Admin (including Leads, Co-Leads, and Developers) member removal flows to Super Admin for approval
+      if (!(await isSuperAdminUser(actor.id))) {
+        const existingPending = await prisma.teamMemberRequest.findFirst({
+          where: { teamId: id, targetUserId: userId, type: "DELETE_MEMBER", status: "PENDING" },
+        });
+        if (existingPending) {
+          return reply.status(409).send({
+            error: "A pending removal request for this member already exists.",
+          });
+        }
+        const createdRequest = await prisma.teamMemberRequest.create({
+          data: {
+            teamId: id,
+            type: "DELETE_MEMBER",
+            requestedById: actor.id,
+            targetUserId: userId,
+            payload: {
+              position: existing?.position || "Member",
+              userName: existing?.user?.name || null,
+              userEmail: existing?.user?.email || null,
+            },
+          },
+        });
+        await prisma.systemActivityLog.create({
+          data: {
+            userId: actor.id,
+            userName: actor.name || actor.email || "Team Lead",
+            userRole: actor.role || "Lead",
+            action: `Requested to remove "${existing?.user?.name || existing?.user?.email || userId}" from team`,
+            category: "Teams",
+            type: "user-action",
+            status: "Pending",
+            details: {
+              teamId: id,
+              requestId: createdRequest.id,
+              targetUserId: userId,
+              requestType: "DELETE_MEMBER",
+            },
+          },
+        });
+        (request as any).activityLogged = true;
+        return reply.status(202).send({
+          success: true,
+          pendingApproval: true,
+          request: createdRequest,
+          message: `Removal request for ${existing?.user?.name || existing?.user?.email || "member"} sent to Super Admin for approval.`,
+        });
+      }
+
       await prisma.$transaction(async (tx) => {
         await tx.teamMember.deleteMany({
           where: {
@@ -1260,6 +1854,7 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
         });
       });
 
+      (request as any).activityLogged = true;
       return reply.send({ success: true, message: "Member removed from team." });
     },
   );
@@ -1279,8 +1874,11 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
       }
     }
 
+    const { allowedUserIds } = await getVisibleActivityLogScope(actor.id, id);
+
     const logs = await prisma.systemActivityLog.findMany({
       where: {
+        ...(allowedUserIds !== null ? { userId: { in: allowedUserIds } } : {}),
         details: {
           path: ["teamId"],
           equals: id,
@@ -1288,6 +1886,17 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
       },
       orderBy: { timestamp: "desc" },
       take: 50,
+      select: {
+        id: true,
+        userId: true,
+        userName: true,
+        userRole: true,
+        action: true,
+        category: true,
+        type: true,
+        status: true,
+        timestamp: true,
+      },
     });
 
     return reply.send({ logs });

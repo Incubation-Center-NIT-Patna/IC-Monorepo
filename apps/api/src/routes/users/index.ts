@@ -4,6 +4,7 @@ import { UserPermissions } from "@repo/rbac";
 import { prisma } from "@repo/database";
 import { isAllowedGoogleEmail } from "@repo/auth/server";
 import { requireAuth } from "../../middleware/auth";
+import { requireAdmin } from "../../middleware/adminAuth";
 import { authorize } from "../../middleware/rbac";
 import { permissionService, roleService } from "../../rbac";
 import { getEffectiveMemberPermissions, getPositionRank } from "../../middleware/team-rbac";
@@ -293,31 +294,19 @@ export async function usersRoutes(app: FastifyInstance) {
     },
   );
 
-  // POST /api/users - Only Super Admin and Developer can add/register users
+  // POST /api/users - Only Super Admin can add/register users
   app.post(
     "/",
     {
-      preHandler: [requireAuth],
+      preHandler: [requireAuth, requireAdmin],
     },
     async (request, reply) => {
       const actor = (request as any).user;
-      const [actorRoles, actorAuth] = await Promise.all([
-        roleService.getUserRoles(actor.id),
-        permissionService.getAuthorizationContext(actor.id),
-      ]);
+      const actorAuth = await permissionService.getAuthorizationContext(actor.id);
 
-      const isAllowed =
-        actorAuth.isSuperAdmin ||
-        actorRoles.some(
-          (r) =>
-            r.name.toLowerCase() === "developer" ||
-            r.name.toLowerCase() === "super admin",
-        );
-
-      if (!isAllowed) {
+      if (!actorAuth.isSuperAdmin) {
         return reply.status(403).send({
-          error:
-            "Forbidden: Only Super Admins and Developers can add or register users.",
+          error: "Forbidden: Only Super Admins can add or register users.",
         });
       }
 
@@ -327,6 +316,12 @@ export async function usersRoutes(app: FastifyInstance) {
       }
 
       const { name, email, phoneNumber, roleIds, teamId, teamIds } = body.data;
+      const targetTeamId = teamId !== undefined ? teamId : teamIds?.[0];
+      if (!targetTeamId) {
+        return reply.status(400).send({
+          error: "Team assignment is required when creating a user.",
+        });
+      }
 
       // Policy: Validate email format
       if (!isAllowedGoogleEmail(email)) {
@@ -389,7 +384,6 @@ export async function usersRoutes(app: FastifyInstance) {
         }
       }
 
-      const targetTeamId = teamId !== undefined ? teamId : teamIds?.[0];
       if (targetTeamId) {
         await prisma.teamMember.deleteMany({ where: { userId: user.id } });
         await prisma.teamMember.create({
@@ -402,6 +396,25 @@ export async function usersRoutes(app: FastifyInstance) {
 
       const createdRoles = await roleService.getUserRoles(user.id);
 
+      await prisma.systemActivityLog.create({
+        data: {
+          userId: actor.id,
+          userName: actor.name || actor.email || "Super Admin",
+          userRole: actor.role || "Super Admin",
+          action: `Created user "${user.name || user.email}" (${user.email})`,
+          category: "Users",
+          type: "user-action",
+          status: "Created",
+          details: {
+            targetUserId: user.id,
+            email: user.email,
+            teamId: targetTeamId || null,
+            roleIds: createdRoles.map((r) => r.id),
+          },
+        },
+      });
+      (request as any).activityLogged = true;
+
       return reply.status(201).send({
         user: {
           ...user,
@@ -411,13 +424,13 @@ export async function usersRoutes(app: FastifyInstance) {
     },
   );
 
-  // GET /api/users - paginated list
+  // GET /api/users - paginated list (Super Admin only)
   app.get(
     "/",
     {
       preHandler: [
         requireAuth,
-        authorize({ permission: UserPermissions.READ_ANY }),
+        requireAdmin,
       ],
     },
     async (request, reply) => {
@@ -534,13 +547,13 @@ export async function usersRoutes(app: FastifyInstance) {
     },
   );
 
-  // GET /api/users/:id - single user detail
+  // GET /api/users/:id - single user detail (Super Admin only)
   app.get(
     "/:id",
     {
       preHandler: [
         requireAuth,
-        authorize({ permission: UserPermissions.READ_ANY }),
+        requireAdmin,
       ],
     },
     async (request, reply) => {
@@ -600,13 +613,13 @@ export async function usersRoutes(app: FastifyInstance) {
     },
   );
 
-  // PUT /api/users/:id - update user fields
+  // PUT /api/users/:id - update user fields (Super Admin only)
   app.put(
     "/:id",
     {
       preHandler: [
         requireAuth,
-        authorize({ permission: UserPermissions.UPDATE_ANY }),
+        requireAdmin,
       ],
     },
     async (request, reply) => {
@@ -619,6 +632,24 @@ export async function usersRoutes(app: FastifyInstance) {
       const existing = await prisma.user.findUnique({ where: { id } });
       if (!existing) {
         return reply.status(404).send({ error: "User not found" });
+      }
+
+      const actor = (request as any).user;
+      const [actorRoles, authorization, targetRoles] = await Promise.all([
+        roleService.getUserRoles(actor.id),
+        permissionService.getAuthorizationContext(actor.id),
+        roleService.getUserRoles(id),
+      ]);
+
+      const targetIsSuperAdmin = targetRoles.some(
+        (r) => r.name.toLowerCase() === "super admin",
+      );
+
+      // Protect Super Admin accounts from being modified (email, name, roles, teams) by non-Super Admins
+      if (targetIsSuperAdmin && !authorization.isSuperAdmin) {
+        return reply.status(403).send({
+          error: "Forbidden: Only Super Admins can modify a Super Admin account.",
+        });
       }
 
       const user = await prisma.user.update({
@@ -638,24 +669,6 @@ export async function usersRoutes(app: FastifyInstance) {
       });
 
       if (data.data.roleIds !== undefined) {
-        const actor = (request as any).user;
-        const [actorRoles, authorization, targetRoles] = await Promise.all([
-          roleService.getUserRoles(actor.id),
-          permissionService.getAuthorizationContext(actor.id),
-          roleService.getUserRoles(id),
-        ]);
-
-        const targetIsSuperAdmin = targetRoles.some(
-          (r) => r.name.toLowerCase() === "super admin",
-        );
-
-        // If target is Super Admin, only another Super Admin can change their roles
-        if (targetIsSuperAdmin && !authorization.isSuperAdmin) {
-          return reply.status(403).send({
-            error: "Forbidden: Only Super Admins can modify the roles of a Super Admin.",
-          });
-        }
-
         const canManageRoles =
           authorization.isSuperAdmin ||
           actorRoles.some((r) => r.name.toLowerCase() === "developer");
@@ -702,6 +715,14 @@ export async function usersRoutes(app: FastifyInstance) {
       }
 
       if (data.data.teamId !== undefined || data.data.teamIds !== undefined) {
+        const canManageTeams =
+          authorization.isSuperAdmin ||
+          authorization.permissions.some((p) => p.key === "team:update:any" || p.key === "team:manage:any");
+        if (!canManageTeams) {
+          return reply.status(403).send({
+            error: "Forbidden: Missing team update permission to reassign user teams.",
+          });
+        }
         await prisma.teamMember.deleteMany({ where: { userId: id } });
         const targetTeamId =
           data.data.teamId !== undefined ? data.data.teamId : data.data.teamIds?.[0];
@@ -712,17 +733,34 @@ export async function usersRoutes(app: FastifyInstance) {
         }
       }
 
+      await prisma.systemActivityLog.create({
+        data: {
+          userId: actor.id,
+          userName: actor.name || actor.email || "Super Admin",
+          userRole: actor.role || "Super Admin",
+          action: `Updated user "${user.name || user.email}" (${user.email})`,
+          category: "Users",
+          type: "user-action",
+          status: "Updated",
+          details: {
+            targetUserId: id,
+            updatedFields: Object.keys(data.data),
+          },
+        },
+      });
+      (request as any).activityLogged = true;
+
       return reply.send({ user });
     },
   );
 
-  // DELETE /api/users/:id - permanently delete a user
+  // DELETE /api/users/:id - permanently delete a user (Super Admin only)
   app.delete(
     "/:id",
     {
       preHandler: [
         requireAuth,
-        authorize({ permission: UserPermissions.DELETE_ANY }),
+        requireAdmin,
       ],
     },
     async (request, reply) => {
@@ -780,17 +818,35 @@ export async function usersRoutes(app: FastifyInstance) {
 
       await prisma.user.delete({ where: { id } });
 
+      await prisma.systemActivityLog.create({
+        data: {
+          userId: actor.id,
+          userName: actor.name || actor.email || "Super Admin",
+          userRole: actor.role || "Super Admin",
+          action: `Deleted user "${existing.name || existing.email}" (${existing.email || id})`,
+          category: "Users",
+          type: "user-action",
+          status: "Deleted",
+          details: {
+            deletedUserId: id,
+            deletedEmail: existing.email,
+            deletedName: existing.name,
+          },
+        },
+      });
+      (request as any).activityLogged = true;
+
       return reply.send({ success: true });
     },
   );
 
-  // POST /api/users/:id/ban - ban a user
+  // POST /api/users/:id/ban - ban a user (Super Admin only)
   app.post(
     "/:id/ban",
     {
       preHandler: [
         requireAuth,
-        authorize({ permission: UserPermissions.BAN_ANY }),
+        requireAdmin,
       ],
     },
     async (request, reply) => {
@@ -860,17 +916,35 @@ export async function usersRoutes(app: FastifyInstance) {
       // Invalidate all active sessions for the banned user
       await prisma.session.deleteMany({ where: { userId: id } });
 
+      await prisma.systemActivityLog.create({
+        data: {
+          userId: actor.id,
+          userName: actor.name || actor.email || "Super Admin",
+          userRole: actor.role || "Super Admin",
+          action: `Suspended user "${existing.name || existing.email}"`,
+          category: "Users",
+          type: "user-action",
+          status: "Updated",
+          details: {
+            targetUserId: id,
+            email: existing.email,
+            reason: body.data.reason ?? null,
+          },
+        },
+      });
+      (request as any).activityLogged = true;
+
       return reply.send({ success: true });
     },
   );
 
-  // DELETE /api/users/:id/ban - unban a user
+  // DELETE /api/users/:id/ban - unban a user (Super Admin only)
   app.delete(
     "/:id/ban",
     {
       preHandler: [
         requireAuth,
-        authorize({ permission: UserPermissions.BAN_ANY }),
+        requireAdmin,
       ],
     },
     async (request, reply) => {
@@ -885,6 +959,24 @@ export async function usersRoutes(app: FastifyInstance) {
         where: { id },
         data: { banned: false, bannedAt: null, bannedReason: null },
       });
+
+      const actor = (request as any).user;
+      await prisma.systemActivityLog.create({
+        data: {
+          userId: actor.id,
+          userName: actor.name || actor.email || "Super Admin",
+          userRole: actor.role || "Super Admin",
+          action: `Unsuspended user "${existing.name || existing.email}"`,
+          category: "Users",
+          type: "user-action",
+          status: "Updated",
+          details: {
+            targetUserId: id,
+            email: existing.email,
+          },
+        },
+      });
+      (request as any).activityLogged = true;
 
       return reply.send({ success: true });
     },

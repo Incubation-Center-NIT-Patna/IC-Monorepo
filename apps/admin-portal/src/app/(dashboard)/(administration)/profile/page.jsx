@@ -22,6 +22,20 @@ import {
   Camera,
 } from '@/components/icons';
 
+const IGNORED_PROFILE_RESOURCES = new Set([
+  'cms_team',
+  'documents',
+  'team',
+  'teams',
+  'user',
+  'users',
+  'role',
+  'roles',
+  'settings',
+  'activity_log',
+  'cms',
+]);
+
 const RESOURCE_LABELS = {
   cms_gallery: 'Gallery',
   cms_notices: 'Notices',
@@ -30,14 +44,12 @@ const RESOURCE_LABELS = {
   cms_talks: 'Entrepreneurship Talks',
   cms_faqs: 'FAQs',
   cms_queries: 'Inquiries',
-  cms_team: 'Public Team',
-  induction: 'Induction & Evaluation',
-  documents: 'Documents',
-  users: 'Users',
-  teams: 'Teams',
-  team: 'Teams',
-  roles: 'Roles',
-  settings: 'Settings',
+  induction: 'Induction',
+  induction_application: 'Induction',
+  induction_evaluation: 'Induction',
+  induction_interview: 'Induction',
+  induction_settings: 'Induction',
+  induction_account: 'Induction',
   analytics: 'Activity Logs',
 };
 
@@ -113,7 +125,7 @@ export default function MyProfilePage() {
   };
 
   return (
-    <div className="space-y-5 max-w-4xl mx-auto animate-in fade-in duration-200">
+    <div className="space-y-5 animate-in fade-in duration-200">
       <Toast toast={toast} onClose={() => setToast(null)} duration={2000} />
 
       {/* Page Header */}
@@ -127,10 +139,10 @@ export default function MyProfilePage() {
               type="button"
               onClick={handleStartEdit}
               aria-label="Edit Profile"
-              className="group relative inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#1E40AF] text-white hover:bg-[#1E3A8A] shadow-xs transition-colors cursor-pointer"
+              className="group relative inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#1E40AF] dark:bg-blue-600 text-white hover:bg-[#1E3A8A] dark:hover:bg-blue-500 shadow-xs transition-colors cursor-pointer"
             >
               <Edit2 className="w-4 h-4" />
-              <span className="pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-[11px] font-semibold text-white opacity-0 shadow-sm transition-opacity group-hover:opacity-100 z-20">
+              <span className="pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-900 dark:bg-slate-800 px-2 py-1 text-[11px] font-semibold text-white opacity-0 shadow-sm transition-opacity group-hover:opacity-100 z-20">
                 Edit Profile
               </span>
             </button>
@@ -138,10 +150,10 @@ export default function MyProfilePage() {
               type="button"
               onClick={handleLogout}
               aria-label="Sign Out"
-              className="group relative inline-flex items-center justify-center w-9 h-9 rounded-lg border border-[#E2E8F0] bg-white text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+              className="group relative inline-flex items-center justify-center w-9 h-9 rounded-lg border border-slate-200 dark:border-[#263047] bg-white dark:bg-[#0B0D13] text-rose-600 dark:text-red-400 hover:bg-rose-50 dark:hover:bg-red-500/15 transition-colors cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
-              <span className="pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-[11px] font-semibold text-white opacity-0 shadow-sm transition-opacity group-hover:opacity-100 z-20">
+              <span className="pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-900 dark:bg-slate-800 px-2 py-1 text-[11px] font-semibold text-white opacity-0 shadow-sm transition-opacity group-hover:opacity-100 z-20">
                 Sign Out
               </span>
             </button>
@@ -154,7 +166,7 @@ export default function MyProfilePage() {
         <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4">
           <div
             onClick={() => setIsAvatarModalOpen(true)}
-            className="relative group w-16 h-16 rounded-full overflow-hidden border-2 border-[#1E40AF]/20 hover:border-[#1E40AF] shrink-0 cursor-pointer shadow-xs select-none"
+            className="relative group w-16 h-16 rounded-full overflow-hidden border-2 border-[#1E40AF]/20 dark:border-blue-500/30 hover:border-[#1E40AF] dark:hover:border-blue-400 shrink-0 cursor-pointer shadow-xs select-none"
             title="Click to change profile picture"
           >
             {currentUser?.avatar ? (
@@ -165,7 +177,7 @@ export default function MyProfilePage() {
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform"
               />
             ) : (
-              <span className="w-full h-full rounded-full bg-[#1E40AF] text-white flex items-center justify-center font-bold text-xl">
+              <span className="w-full h-full rounded-full bg-[#1E40AF] dark:bg-blue-600 text-white flex items-center justify-center font-bold text-xl">
                 {currentUser?.name?.[0] || 'U'}
               </span>
             )}
@@ -177,18 +189,20 @@ export default function MyProfilePage() {
 
           <div className="flex-1 text-center sm:text-left space-y-1">
             <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-              <h2 className="text-base font-bold text-slate-900">{currentUser?.name}</h2>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">{currentUser?.name}</h2>
               <Badge variant="blue" showDot>
                 {ROLE_LABELS[currentUser?.role] || currentUser?.role || 'Member'}
               </Badge>
             </div>
 
-            <p className="text-xs text-[#1E40AF] font-semibold">
-              {currentUser?.post ||
+            <p className="text-xs text-[#1E40AF] dark:text-blue-400 font-semibold">
+              {(currentUser?.post && currentUser.post.toLowerCase() !== 'super admin'
+                ? currentUser.post
+                : null) ||
                 currentUser?.teams?.map((t) => t.position).find(Boolean) ||
                 'Member'}
             </p>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
               {currentUser?.department || 'Department not specified'}
             </p>
 
@@ -196,7 +210,7 @@ export default function MyProfilePage() {
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 pt-1.5">
                 {currentUser.teams.map((team) => (
                   <Badge key={team.id} variant="purple" size="xs">
-                    {team.position ? `${team.name} · ${team.position}` : team.name}
+                    {team.name === 'Executive & Global Leadership' ? 'Executive' : team.name}
                   </Badge>
                 ))}
               </div>
@@ -211,40 +225,42 @@ export default function MyProfilePage() {
         <Card padding="p-4 sm:p-5">
           <Card.Title>Personal Details</Card.Title>
           <div className="space-y-2.5 text-xs mt-3">
-            <div className="flex items-center justify-between py-1 border-b border-[#E2E8F0]">
-              <span className="text-slate-500">Full Name</span>
-              <span className="font-semibold text-slate-900">{currentUser?.name}</span>
+            <div className="flex items-center justify-between py-1 border-b border-slate-200 dark:border-slate-800">
+              <span className="text-slate-500 dark:text-slate-400">Full Name</span>
+              <span className="font-semibold text-slate-900 dark:text-white">{currentUser?.name}</span>
             </div>
-            <div className="flex items-center justify-between py-1 border-b border-[#E2E8F0]">
-              <span className="text-slate-500">Email Address</span>
-              <span className="font-semibold text-slate-900">{currentUser?.email}</span>
+            <div className="flex items-center justify-between py-1 border-b border-slate-200 dark:border-slate-800">
+              <span className="text-slate-500 dark:text-slate-400">Email Address</span>
+              <span className="font-semibold text-slate-900 dark:text-white">{currentUser?.email}</span>
             </div>
-            <div className="flex items-center justify-between py-1 border-b border-[#E2E8F0]">
-              <span className="text-slate-500">Designation</span>
-              <span className="font-semibold text-slate-900">
-                {currentUser?.post ||
+            <div className="flex items-center justify-between py-1 border-b border-slate-200 dark:border-slate-800">
+              <span className="text-slate-500 dark:text-slate-400">Designation</span>
+              <span className="font-semibold text-slate-900 dark:text-white">
+                {(currentUser?.post && currentUser.post.toLowerCase() !== 'super admin'
+                  ? currentUser.post
+                  : null) ||
                   currentUser?.teams?.map((t) => t.position).find(Boolean) ||
                   'Member'}
               </span>
             </div>
-            <div className="flex items-center justify-between py-1 border-b border-[#E2E8F0]">
-              <span className="text-slate-500">Department</span>
-              <span className="font-semibold text-slate-900">
+            <div className="flex items-center justify-between py-1 border-b border-slate-200 dark:border-slate-800">
+              <span className="text-slate-500 dark:text-slate-400">Department</span>
+              <span className="font-semibold text-slate-900 dark:text-white">
                 {currentUser?.department || 'Not specified'}
               </span>
             </div>
-            <div className="flex items-center justify-between gap-3 py-1 border-b border-[#E2E8F0]">
-              <span className="text-slate-500 shrink-0">Team</span>
-              <span className="font-semibold text-slate-900 text-right truncate">
+            <div className="flex items-center justify-between gap-3 py-1 border-b border-slate-200 dark:border-slate-800">
+              <span className="text-slate-500 dark:text-slate-400 shrink-0">Team</span>
+              <span className="font-semibold text-slate-900 dark:text-white text-right truncate">
                 {Array.isArray(currentUser?.teams) && currentUser.teams.length > 0
                   ? currentUser.teams
-                      .map((t) => (t.position ? `${t.name} (${t.position})` : t.name))
+                      .map((t) => (t.name === 'Executive & Global Leadership' ? 'Executive' : t.name))
                       .join(', ')
                   : 'Not assigned'}
               </span>
             </div>
             <div className="flex items-center justify-between py-1">
-              <span className="text-slate-500">Account Status</span>
+              <span className="text-slate-500 dark:text-slate-400">Account Status</span>
               <Badge variant="emerald" icon={CheckCircle2}>Active</Badge>
             </div>
           </div>
@@ -254,45 +270,45 @@ export default function MyProfilePage() {
         <Card padding="p-4 sm:p-5">
           <Card.Title>Connected Links</Card.Title>
           <div className="space-y-2.5 text-xs mt-3">
-            <div className="flex items-center justify-between py-1 border-b border-[#E2E8F0]">
-              <span className="text-slate-500 flex items-center gap-1.5">
-                <Link2 className="w-3.5 h-3.5 text-blue-600" />
+            <div className="flex items-center justify-between py-1 border-b border-slate-200 dark:border-slate-800">
+              <span className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                <Link2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                 <span>LinkedIn</span>
               </span>
               {currentUser?.linkedin ? (
-                <a href={currentUser.linkedin} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#1E40AF] hover:underline truncate max-w-[180px]">
+                <a href={currentUser.linkedin} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#1E40AF] dark:text-blue-400 hover:underline truncate max-w-[180px]">
                   {currentUser.linkedin.replace('https://', '')}
                 </a>
               ) : (
-                <span className="text-slate-400">Not connected</span>
+                <span className="text-slate-400 dark:text-slate-500">Not connected</span>
               )}
             </div>
 
-            <div className="flex items-center justify-between py-1 border-b border-[#E2E8F0]">
-              <span className="text-slate-500 flex items-center gap-1.5">
-                <Globe className="w-3.5 h-3.5 text-purple-600" />
+            <div className="flex items-center justify-between py-1 border-b border-slate-200 dark:border-slate-800">
+              <span className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                <Globe className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
                 <span>GitHub / Portfolio</span>
               </span>
               {currentUser?.github ? (
-                <a href={currentUser.github} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#1E40AF] hover:underline truncate max-w-[180px]">
+                <a href={currentUser.github} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#1E40AF] dark:text-blue-400 hover:underline truncate max-w-[180px]">
                   {currentUser.github.replace('https://', '')}
                 </a>
               ) : (
-                <span className="text-slate-400">Not connected</span>
+                <span className="text-slate-400 dark:text-slate-500">Not connected</span>
               )}
             </div>
 
             <div className="flex items-center justify-between py-1">
-              <span className="text-slate-500 flex items-center gap-1.5">
-                <Instagram className="w-3.5 h-3.5 text-pink-600" />
+              <span className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                <Instagram className="w-3.5 h-3.5 text-pink-600 dark:text-pink-400" />
                 <span>Instagram</span>
               </span>
               {currentUser?.instagram ? (
-                <a href={currentUser.instagram} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#1E40AF] hover:underline truncate max-w-[180px]">
+                <a href={currentUser.instagram} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#1E40AF] dark:text-blue-400 hover:underline truncate max-w-[180px]">
                   {currentUser.instagram.replace('https://', '')}
                 </a>
               ) : (
-                <span className="text-slate-400">Not connected</span>
+                <span className="text-slate-400 dark:text-slate-500">Not connected</span>
               )}
             </div>
           </div>
@@ -302,21 +318,21 @@ export default function MyProfilePage() {
       {/* Bio Statement */}
       <Card padding="p-4 sm:p-5">
         <Card.Title>About & Bio Statement</Card.Title>
-        <p className="text-xs text-slate-800 leading-relaxed bg-[#F8FAFC] p-3 rounded-md border border-[#E2E8F0] mt-2">
+        <p className="text-xs text-slate-800 dark:text-slate-200 leading-relaxed bg-[#F8FAFC] dark:bg-slate-900/70 p-3 rounded-md border border-slate-200 dark:border-slate-800 mt-2">
           {currentUser?.bio || 'Dedicated innovator and incubation team member contributing to technological entrepreneurship and ecosystem growth at NIT Patna.'}
         </p>
       </Card>
 
       {/* Role & Resource Access */}
-      <Card padding="p-4" bg="bg-blue-50/50" border="border-blue-200">
+      <Card padding="p-4" bg="bg-blue-50/50 dark:bg-blue-500/10" border="border-blue-200 dark:border-blue-500/30">
         <div className="flex items-center justify-between mb-1">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#1E40AF] flex items-center gap-1.5">
-            <Shield className="w-3.5 h-3.5 text-[#1E40AF]" />
+          <span className="text-[10px] font-bold uppercase tracking-wider text-[#1E40AF] dark:text-blue-400 flex items-center gap-1.5">
+            <Shield className="w-3.5 h-3.5 text-[#1E40AF] dark:text-blue-400" />
             <span>My Resource Access</span>
           </span>
-          <span className="text-xs font-bold text-slate-900">{ROLE_LABELS[currentUser?.role] || currentUser?.role || 'Member'}</span>
+          <span className="text-xs font-bold text-slate-900 dark:text-white">{ROLE_LABELS[currentUser?.role] || currentUser?.role || 'Member'}</span>
         </div>
-        <p className="text-xs text-slate-600 leading-relaxed mb-2.5">
+        <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed mb-2.5">
           {isSuperAdmin || currentUser?.role === ROLES.SUPER_ADMIN
             ? 'You have full administrative access to all resources across the portal.'
             : 'Resources you currently have access to:'}
@@ -329,15 +345,16 @@ export default function MyProfilePage() {
               new Set(
                 (permissions || [])
                   .map((p) => (typeof p === 'string' ? p.split(':')[0] : p?.resource || p?.key?.split(':')[0]))
-                  .filter(Boolean)
+                  .filter((res) => Boolean(res) && !IGNORED_PROFILE_RESOURCES.has(res))
+                  .map((res) => RESOURCE_LABELS[res] || res.replace(/^cms_/, '').replace(/_/g, ' '))
               )
             );
             if (uniqueResources.length === 0) {
-              return <span className="text-xs text-slate-400 italic">No extra resources assigned yet.</span>;
+              return <span className="text-xs text-slate-400 dark:text-slate-500 italic">No extra resources assigned yet.</span>;
             }
-            return uniqueResources.map((res) => (
-              <Badge key={res} variant="blue" size="xs">
-                {RESOURCE_LABELS[res] || res.replace(/^cms_/, '').replace(/_/g, ' ')}
+            return uniqueResources.map((label) => (
+              <Badge key={label} variant="blue" size="xs">
+                {label}
               </Badge>
             ));
           })()}
@@ -355,35 +372,41 @@ export default function MyProfilePage() {
 
       {/* Edit Details Modal */}
       {isEditing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in">
-          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto my-auto rounded-md bg-white border border-[#E2E8F0] p-5 shadow-xl space-y-4 animate-in zoom-in-95">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 dark:bg-black/80 animate-in fade-in">
+          <div className="w-full max-w-4xl max-h-[90vh] overflow-y-auto my-auto rounded-lg bg-white dark:bg-[#0E131D] border border-slate-200 dark:border-[#28354E] p-6 sm:p-7 shadow-lg dark:shadow-[0_12px_32px_rgba(0,0,0,0.65)] dark:ring-1 dark:ring-white/[0.06] space-y-5 animate-in zoom-in-95">
             <Card.Header>
               <Card.Title icon={Edit2}>Edit Profile Details</Card.Title>
-              <button onClick={() => setIsEditing(false)} className="p-1 rounded-md text-slate-400 hover:text-slate-700">
+              <button
+                type="button"
+                onClick={() => setIsEditing(false)}
+                className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#121622] cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             </Card.Header>
 
-            <form onSubmit={handleSave} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <form onSubmit={handleSave} className="space-y-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <Input label="Full Name" required value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} />
-                <Input label="Official Email" type="email" required value={formData.email} onChange={(e) => setFormData({ ...formData, email: e.target.value })} />
+                <Input label="Email" type="email" readOnly disabled value={formData.email} />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <Input
-                  label="Designation (Admin)"
+                  label="Designation"
                   readOnly
                   disabled
                   value={
-                    formData.post ||
+                    (formData.post && formData.post.toLowerCase() !== 'super admin'
+                      ? formData.post
+                      : null) ||
                     currentUser?.teams?.map((t) => t.position).find(Boolean) ||
                     'Member'
                   }
                 />
                 <div>
                   <Input
-                    label="Department (e.g. CSE, ECE)"
+                    label="Department"
                     list="department-options"
                     placeholder="e.g. CSE, ECE, EE"
                     value={formData.department}
@@ -401,28 +424,28 @@ export default function MyProfilePage() {
                   </datalist>
                 </div>
                 <Input
-                  label="Team (Admin)"
+                  label="Team"
                   readOnly
                   disabled
                   value={
                     Array.isArray(currentUser?.teams) && currentUser.teams.length > 0
                       ? currentUser.teams
-                          .map((t) => (t.position ? `${t.name} (${t.position})` : t.name))
+                          .map((t) => (t.name === 'Executive & Global Leadership' ? 'Executive' : t.name))
                           .join(', ')
                       : 'Not assigned'
                   }
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <Input label="LinkedIn URL" type="url" value={formData.linkedin} onChange={(e) => setFormData({ ...formData, linkedin: e.target.value })} />
-                <Input label="GitHub URL" type="url" value={formData.github} onChange={(e) => setFormData({ ...formData, github: e.target.value })} />
-                <Input label="Instagram URL" type="url" value={formData.instagram} onChange={(e) => setFormData({ ...formData, instagram: e.target.value })} placeholder="https://instagram.com/" />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <Input label="LinkedIn URL" type="url" value={formData.linkedin} onChange={(e) => setFormData({ ...formData, linkedin: e.target.value })} placeholder="https://linkedin.com/in/..." />
+                <Input label="GitHub URL" type="url" value={formData.github} onChange={(e) => setFormData({ ...formData, github: e.target.value })} placeholder="https://github.com/..." />
+                <Input label="Instagram URL" type="url" value={formData.instagram} onChange={(e) => setFormData({ ...formData, instagram: e.target.value })} placeholder="https://instagram.com/..." />
               </div>
 
-              <Textarea label="Bio Statement" rows={3} value={formData.bio} onChange={(e) => setFormData({ ...formData, bio: e.target.value })} />
+              <Textarea label="Bio" rows={3} value={formData.bio} onChange={(e) => setFormData({ ...formData, bio: e.target.value })} placeholder="Write a short bio..." />
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#E2E8F0]">
+              <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-200 dark:border-[#1B202C]">
                 <Button variant="outline" onClick={() => setIsEditing(false)}>Cancel</Button>
                 <Button type="submit" variant="primary" icon={Save}>Save Changes</Button>
               </div>

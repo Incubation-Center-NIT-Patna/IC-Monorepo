@@ -7,11 +7,11 @@ import InterviewRoundsList from "./InterviewRoundsList";
 
 export default function InterviewRoundsSection({rounds = [], onAddRound, onDeleteRound, onReactivate }) {
   return (
-    <CardWrapper className="bg-white border border-[#E2E8F0] p-4 rounded-md">
+    <CardWrapper className="p-4">
       <SectionTitle
         title="Interview Rounds"
         action={onAddRound}
-        icon={<Users size={16} fill="none" className="stroke-[#1E40AF]" />}
+        icon={<Users size={16} fill="none" className="stroke-[#1E40AF] dark:stroke-blue-400" />}
         actionIcon={<Plus size={15} />}
         actionText="Add Round"
       />

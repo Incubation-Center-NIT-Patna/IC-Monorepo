@@ -71,6 +71,11 @@ export const cmsRoutes: FastifyPluginAsync = async (app) => {
     "/categories/:module",
     async (request, reply) => {
       const { module } = request.params as { module: string };
+      const user = (request as any).user;
+      const isAllowed = await verifyCmsSectionAccess(user.id, module, "read");
+      if (!isAllowed) {
+        return reply.status(403).send({ error: `Forbidden: No access to ${module} categories` });
+      }
       const categories = await cmsService.getCategories(module);
       return reply.send({ categories });
     },
@@ -91,6 +96,7 @@ export const cmsRoutes: FastifyPluginAsync = async (app) => {
         return reply.status(400).send({ error: "Category name is required" });
       }
 
+      (request as any).activityLogged = true;
       const category = await cmsService.addCategory(module, name, {
         id: user.id,
         name: user.name,
@@ -111,6 +117,7 @@ export const cmsRoutes: FastifyPluginAsync = async (app) => {
         return reply.status(403).send({ error: `Forbidden: No permission to delete categories for ${module}` });
       }
 
+      (request as any).activityLogged = true;
       const deleted = await cmsService.deleteCategory(module, decodeURIComponent(name), {
         id: user.id,
         name: user.name,
@@ -178,6 +185,7 @@ export const cmsRoutes: FastifyPluginAsync = async (app) => {
       }
 
       try {
+        (request as any).activityLogged = true;
         const created = await cmsService.createItem(section, request.body, {
           id: user.id,
           name: user.name,
@@ -203,6 +211,7 @@ export const cmsRoutes: FastifyPluginAsync = async (app) => {
       }
 
       try {
+        (request as any).activityLogged = true;
         const updated = await cmsService.updateItem(section, id, request.body, {
           id: user.id,
           name: user.name,
@@ -228,6 +237,7 @@ export const cmsRoutes: FastifyPluginAsync = async (app) => {
       }
 
       try {
+        (request as any).activityLogged = true;
         const deleted = await cmsService.deleteItem(section, id, {
           id: user.id,
           name: user.name,

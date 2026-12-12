@@ -2,13 +2,13 @@
 
 import Modal from "@/components/Common/Modal";
 
-export default function AddInterviewRoundModal({ isOpen, round, onClose, onChange, onSubmit}) {
+export default function AddInterviewRoundModal({ isOpen, round, onClose, onChange, onSubmit }) {
   return (
     <Modal isOpen={isOpen} title="Add Interview Round" onClose={onClose}>
       <form onSubmit={onSubmit} className="space-y-4">
         <div className="grid gap-4 md:grid-cols-2">
           <label className="space-y-1.5 md:col-span-2">
-            <span className="text-xs font-bold text-gray-700">
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
               Round Title *
             </span>
 
@@ -16,12 +16,12 @@ export default function AddInterviewRoundModal({ isOpen, round, onClose, onChang
               value={round?.title ?? ""}
               onChange={(e) => onChange("title", e.target.value)}
               placeholder="Technical Screening"
-              className="w-full rounded-lg border border-[#EBEDF2] bg-[#F8F9FA] px-3.5 py-2 text-xs font-medium text-gray-900 outline-none transition-all focus:border-[#1F3BB3] focus:bg-white"
+              className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-900 dark:text-slate-100 outline-none transition-all focus:border-[#1E40AF] dark:focus:border-blue-500 focus:bg-white dark:focus:bg-slate-900"
             />
           </label>
 
           <label className="space-y-1.5">
-            <span className="text-xs font-bold text-gray-700">Duration (Minutes) *</span>
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Duration (Minutes) *</span>
 
             <input
               type="number"
@@ -30,12 +30,12 @@ export default function AddInterviewRoundModal({ isOpen, round, onClose, onChang
               value={round?.duration ?? ""}
               onChange={(e) => onChange("duration", e.target.value)}
               placeholder="30"
-              className="w-full rounded-lg border border-[#EBEDF2] bg-[#F8F9FA] px-3.5 py-2 text-xs font-medium text-gray-900 outline-none transition-all focus:border-[#1F3BB3] focus:bg-white"
+              className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-900 dark:text-slate-100 outline-none transition-all focus:border-[#1E40AF] dark:focus:border-blue-500 focus:bg-white dark:focus:bg-slate-900"
             />
           </label>
 
           <label className="space-y-1.5">
-            <span className="text-xs font-bold text-gray-700">
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
               Interviewer Name *
             </span>
 
@@ -43,23 +43,23 @@ export default function AddInterviewRoundModal({ isOpen, round, onClose, onChang
               value={round?.interviewer ?? ""}
               onChange={(e) => onChange("interviewer", e.target.value)}
               placeholder="Peer Lead / Mentor"
-              className="w-full rounded-lg border border-[#EBEDF2] bg-[#F8F9FA] px-3.5 py-2 text-xs font-medium text-gray-900 outline-none transition-all focus:border-[#1F3BB3] focus:bg-white"
+              className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-900 dark:text-slate-100 outline-none transition-all focus:border-[#1E40AF] dark:focus:border-blue-500 focus:bg-white dark:focus:bg-slate-900"
             />
           </label>
         </div>
 
-        <div className="flex justify-end gap-3 pt-3 border-t border-[#EBEDF2]">
+        <div className="flex justify-end gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border cursor-pointer border-[#EBEDF2] px-4 py-2 text-xs font-bold text-gray-700 transition hover:bg-gray-100"
+            className="rounded-lg border cursor-pointer border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 transition hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             Cancel
           </button>
 
           <button
             type="submit"
-            className="rounded-lg cursor-pointer bg-[#1F3BB3] hover:bg-[#172B85] px-4 py-2 text-xs font-bold text-white transition shadow-xs"
+            className="rounded-lg cursor-pointer bg-[#1E40AF] dark:bg-blue-600 hover:bg-[#1E3A8A] dark:hover:bg-blue-500 px-4 py-2 text-xs font-bold text-white transition shadow-xs"
           >
             Add Round
           </button>

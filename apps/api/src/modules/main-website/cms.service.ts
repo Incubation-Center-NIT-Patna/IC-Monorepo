@@ -135,7 +135,29 @@ function validateSectionPayload(section: string, rawData: any, isUpdate = false)
         : "Invalid CMS payload",
     );
   }
+  if (isUpdate && rawData && typeof rawData === "object") {
+    return Object.fromEntries(
+      Object.entries(parsed.data).filter(([key]) =>
+        Object.prototype.hasOwnProperty.call(rawData, key),
+      ),
+    );
+  }
   return parsed.data;
+}
+
+const CMS_CATEGORY_LABELS: Record<string, string> = {
+  notices: "Notices",
+  incubations: "Startups",
+  events: "Events",
+  talks: "Talks",
+  team: "Teams",
+  gallery: "Gallery",
+  faqs: "FAQs",
+  queries: "Queries",
+};
+
+function getCmsCategory(section: string): string {
+  return CMS_CATEGORY_LABELS[section] || section.charAt(0).toUpperCase() + section.slice(1);
 }
 
 export const cmsService = {
@@ -145,14 +167,31 @@ export const cmsService = {
     query: { tag?: string; category?: string; status?: string; active?: boolean } = {},
   ) {
     switch (section) {
-      case "notices":
-        return prisma.cmsNotice.findMany({
+      case "notices": {
+        const items = await prisma.cmsNotice.findMany({
           where: {
             ...(query.tag ? { tag: query.tag } : {}),
             ...(query.active !== undefined ? { active: query.active } : {}),
           },
           orderBy: { createdAt: "desc" },
+          select: {
+            id: true,
+            title: true,
+            tag: true,
+            date: true,
+            active: true,
+            priority: true,
+            link: true,
+            description: true,
+            createdAt: true,
+          },
         });
+        if (query.active === true) {
+          const todayStr = new Date().toISOString().slice(0, 10);
+          return items.filter((n) => !n.date || n.date.slice(0, 10) <= todayStr);
+        }
+        return items;
+      }
 
       case "incubations":
         return prisma.cmsIncubation.findMany({
@@ -160,6 +199,19 @@ export const cmsService = {
             ...(query.status ? { status: query.status } : {}),
           },
           orderBy: { order: "asc" },
+          select: {
+            id: true,
+            name: true,
+            founder: true,
+            sector: true,
+            status: true,
+            funding: true,
+            website: true,
+            image: true,
+            description: true,
+            order: true,
+            createdAt: true,
+          },
         });
 
       case "events":
@@ -169,6 +221,27 @@ export const cmsService = {
             ...(query.category ? { category: query.category } : {}),
           },
           orderBy: { createdAt: "desc" },
+          select: {
+            id: true,
+            title: true,
+            tagline: true,
+            category: true,
+            date: true,
+            startDate: true,
+            endDate: true,
+            time: true,
+            venue: true,
+            mode: true,
+            status: true,
+            registrationLink: true,
+            image: true,
+            description: true,
+            eligibility: true,
+            highlights: true,
+            speakers: true,
+            sponsors: true,
+            createdAt: true,
+          },
         });
 
       case "team":
@@ -177,6 +250,18 @@ export const cmsService = {
             ...(query.category ? { category: query.category } : {}),
           },
           orderBy: { order: "asc" },
+          select: {
+            id: true,
+            name: true,
+            category: true,
+            post: true,
+            email: true,
+            department: true,
+            image: true,
+            about: true,
+            order: true,
+            createdAt: true,
+          },
         });
 
       case "gallery":
@@ -185,6 +270,14 @@ export const cmsService = {
             ...(query.category ? { category: query.category } : {}),
           },
           orderBy: { createdAt: "desc" },
+          select: {
+            id: true,
+            title: true,
+            category: true,
+            url: true,
+            date: true,
+            createdAt: true,
+          },
         });
 
       case "faqs":
@@ -193,11 +286,28 @@ export const cmsService = {
             ...(query.category ? { category: query.category } : {}),
           },
           orderBy: { order: "asc" },
+          select: {
+            id: true,
+            question: true,
+            category: true,
+            answer: true,
+            order: true,
+            createdAt: true,
+          },
         });
 
       case "talks":
         return prisma.cmsTalk.findMany({
           orderBy: { order: "asc" },
+          select: {
+            id: true,
+            name: true,
+            role: true,
+            photo: true,
+            content: true,
+            order: true,
+            createdAt: true,
+          },
         });
 
       case "queries":
@@ -206,6 +316,20 @@ export const cmsService = {
             ...(query.status ? { status: query.status } : {}),
           },
           orderBy: { createdAt: "desc" },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            phone: true,
+            domain: true,
+            stage: true,
+            message: true,
+            status: true,
+            reply: true,
+            repliedAt: true,
+            submittedAt: true,
+            createdAt: true,
+          },
         });
 
       default:
@@ -283,10 +407,11 @@ export const cmsService = {
         userId: actor.id,
         userName: actor.name || actor.email || "Administrator",
         userRole: actor.role || "Admin",
-        action: `Created new ${label}`,
-        category: section.charAt(0).toUpperCase() + section.slice(1),
+        action: `Added ${label}`,
+        category: getCmsCategory(section),
         type: "cms-update",
         status: "Created",
+        details: { section, itemId: created.id, added: data },
       },
     });
 
@@ -347,9 +472,10 @@ export const cmsService = {
         userName: actor.name || actor.email || "Administrator",
         userRole: actor.role || "Admin",
         action: `Updated ${label}`,
-        category: section.charAt(0).toUpperCase() + section.slice(1),
+        category: getCmsCategory(section),
         type: "cms-update",
         status: "Updated",
+        details: { section, itemId: id, updatedFields: Object.keys(data), newState: data },
       },
     });
 
@@ -388,15 +514,22 @@ export const cmsService = {
         throw new Error(`Unknown CMS section: ${section}`);
     }
 
+    const deletedLabel =
+      deleted?.title ||
+      deleted?.name ||
+      (deleted?.question ? deleted.question.slice(0, 40) : null) ||
+      id;
+
     await prisma.systemActivityLog.create({
       data: {
         userId: actor.id,
         userName: actor.name || actor.email || "Administrator",
         userRole: actor.role || "Admin",
-        action: `Deleted item from ${section} (ID: ${id})`,
-        category: section.charAt(0).toUpperCase() + section.slice(1),
+        action: `Deleted ${getCmsCategory(section).replace(/s$/, "")}: ${deletedLabel}`,
+        category: getCmsCategory(section),
         type: "cms-update",
         status: "Deleted",
+        details: { section, itemId: id, deletedLabel },
       },
     });
 

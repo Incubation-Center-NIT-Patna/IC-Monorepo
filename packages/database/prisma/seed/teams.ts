@@ -28,7 +28,7 @@ export async function seedTeams(prisma: PrismaClient): Promise<void> {
       name: "Rohan Singh",
       department: "CSE",
       post: "Full Stack Lead",
-      personalRoleNames: ["Admin"],
+      personalRoleNames: ["Member"],
     },
     {
       email: "ananya.events@nitp.ac.in",

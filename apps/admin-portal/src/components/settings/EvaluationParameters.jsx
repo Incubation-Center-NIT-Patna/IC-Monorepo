@@ -40,18 +40,18 @@ export default function EvaluationParameters({
   };
 
   return (
-    <CardWrapper className="bg-white border border-[#E2E8F0] p-4 rounded-md">
+    <CardWrapper className="p-4">
       <SectionTitle
         title="Evaluation Parameters"
         action={handleAddParameter}
-        icon={<Sliders size={18} fill="none" className="stroke-[#1E40AF]" />}
+        icon={<Sliders size={18} fill="none" className="stroke-[#1E40AF] dark:stroke-blue-400" />}
         actionIcon={<Plus size={15} />}
         actionText="Add Parameter"
       />
 
       <div className="space-y-2.5 mt-3">
         {parameters.length === 0 ? (
-          <p className="text-xs text-slate-400 text-center py-6">No dynamic parameters active.</p>
+          <p className="text-xs text-slate-400 dark:text-slate-500 text-center py-6">No dynamic parameters active.</p>
         ) : (
           parameters.map((param) => (
             <EvaluationRow 

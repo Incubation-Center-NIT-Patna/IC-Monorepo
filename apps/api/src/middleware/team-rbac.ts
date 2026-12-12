@@ -49,20 +49,22 @@ export function getPositionRank(position?: string | null): number {
 }
 
 export async function hasSystemRole(userId: string, roleNames: string[]): Promise<boolean> {
-  const normalizedTargets = new Set(roleNames.map((r) => r.trim().toLowerCase()));
-  const userRoles = await prisma.userRole.findMany({
-    where: { userId },
-    include: { role: { select: { name: true } } },
+  const match = await prisma.userRole.findFirst({
+    where: {
+      userId,
+      role: {
+        OR: roleNames.map((name) => ({
+          name: { equals: name.trim(), mode: "insensitive" as const },
+        })),
+      },
+    },
+    select: { roleId: true },
   });
-  return userRoles.some((ur) => normalizedTargets.has(ur.role.name.trim().toLowerCase()));
+  return Boolean(match);
 }
 
 export async function isSystemPrivileged(userId: string): Promise<boolean> {
-  const userRoles = await prisma.userRole.findMany({
-    where: { userId },
-    include: { role: { select: { name: true } } },
-  });
-  return userRoles.some((ur) => PRIVILEGED_SYSTEM_ROLES.has(ur.role.name.trim().toLowerCase()));
+  return hasSystemRole(userId, Array.from(PRIVILEGED_SYSTEM_ROLES));
 }
 
 export async function hasPermission(
@@ -70,22 +72,19 @@ export async function hasPermission(
   resource: string,
   action: CrudAction,
 ): Promise<boolean> {
-  if (await isSystemPrivileged(userId)) return true;
-
-  const auth = await permissionService.getAuthorizationContext(userId);
-  if (auth.isSuperAdmin) return true;
+  const [privileged, auth] = await Promise.all([
+    isSystemPrivileged(userId),
+    permissionService.getAuthorizationContext(userId),
+  ]);
+  if (privileged || auth.isSuperAdmin) return true;
 
   const normalizedAction = action === "view" ? "read" : action;
   const userPermKeys = new Set(auth.permissions.map((p) => p.key));
 
-  if (
+  return (
     userPermKeys.has(`${resource}:${normalizedAction}:any`) ||
     userPermKeys.has(`${resource}:manage:any`)
-  ) {
-    return true;
-  }
-
-  return false;
+  );
 }
 
 /**
@@ -101,6 +100,7 @@ export async function hasTeamPermission(
 
   const membership = await prisma.teamMember.findUnique({
     where: { teamId_userId: { teamId, userId } },
+    select: { position: true },
   });
   if (!membership) return false;
 
@@ -109,38 +109,49 @@ export async function hasTeamPermission(
 
   // Leads automatically inherit full CRUD for resources assigned to their Team
   if (rank >= 3) {
-    const teamPerms = await prisma.teamPermission.findMany({
-      where: { teamId },
-      include: { permission: true },
-    });
     const normAction = action === "view" ? "read" : action;
-    const teamHasResource = teamPerms.some(
-      (tp) =>
-        tp.permission.resource === resource &&
-        (tp.permission.action === "manage" || tp.permission.action === normAction),
-    );
-    if (teamHasResource) return true;
+    const teamPerm = await prisma.teamPermission.findFirst({
+      where: {
+        teamId,
+        permission: {
+          resource,
+          action: { in: ["manage", normAction] },
+        },
+      },
+      select: { permissionId: true },
+    });
+    if (teamPerm) return true;
   }
 
-  // Check direct TeamMemberPermission (non-expired)
-  const direct = await prisma.teamMemberPermission.findUnique({
-    where: { teamId_userId_resource: { teamId, userId, resource } },
-  });
+  const crudSelect = {
+    canView: true,
+    canCreate: true,
+    canUpdate: true,
+    canDelete: true,
+    exceptionalActions: true,
+  } as const;
+
+  // Check direct TeamMemberPermission & active PermissionDelegation in parallel
+  const [direct, delegations] = await Promise.all([
+    prisma.teamMemberPermission.findUnique({
+      where: { teamId_userId_resource: { teamId, userId, resource } },
+      select: { ...crudSelect, expiresAt: true },
+    }),
+    prisma.permissionDelegation.findMany({
+      where: {
+        teamId,
+        toUserId: userId,
+        resource,
+        revokedAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
+      select: crudSelect,
+    }),
+  ]);
 
   if (direct && (!direct.expiresAt || direct.expiresAt > now)) {
     if (matchesCrudFlag(direct, action)) return true;
   }
-
-  // Check active PermissionDelegation (non-revoked, non-expired)
-  const delegations = await prisma.permissionDelegation.findMany({
-    where: {
-      teamId,
-      toUserId: userId,
-      resource,
-      revokedAt: null,
-      OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-    },
-  });
 
   return delegations.some((d) => matchesCrudFlag(d, action));
 }
@@ -160,12 +171,11 @@ export async function hasAnyTeamPermission(
     select: { teamId: true },
   });
 
-  for (const m of memberships) {
-    if (await hasTeamPermission(userId, m.teamId, resource, action)) {
-      return true;
-    }
-  }
-  return false;
+  if (memberships.length === 0) return false;
+  const results = await Promise.all(
+    memberships.map((m) => hasTeamPermission(userId, m.teamId, resource, action)),
+  );
+  return results.some(Boolean);
 }
 
 function matchesCrudFlag(
@@ -515,4 +525,62 @@ export async function getEffectiveMemberPermissions(userId: string, teamId: stri
       delegatedBy: activeDelegations[0]?.fromUser || null,
     };
   });
+}
+
+export type ActivityLogScope = "all" | "lead" | "co_lead" | "own";
+
+/**
+ * Computes the strict activity log visibility scope for a user:
+ * - Super Admin: "all" (everyone's logs)
+ * - Lead (rank >= 3 in a team): own + co-leads + team members in that team
+ * - Co-Lead (rank === 2 in a team): own + team members (rank 1) in that team
+ * - Member (rank === 1 or no team): own activity only
+ */
+export async function getVisibleActivityLogScope(
+  userId: string,
+  teamIdFilter?: string,
+): Promise<{ scope: ActivityLogScope; allowedUserIds: string[] | null }> {
+  if (await isSystemPrivileged(userId)) {
+    return { scope: "all", allowedUserIds: null };
+  }
+
+  const memberships = await prisma.teamMember.findMany({
+    where: teamIdFilter ? { userId, teamId: teamIdFilter } : { userId },
+    select: { teamId: true, position: true },
+  });
+
+  const allowedUserIds = new Set<string>([userId]);
+  let highestRank = 1;
+
+  const teamIdsToQuery = memberships
+    .filter((m) => {
+      const rank = getPositionRank(m.position);
+      if (rank > highestRank) highestRank = rank;
+      return rank >= 2;
+    })
+    .map((m) => ({ teamId: m.teamId, rank: getPositionRank(m.position) }));
+
+  if (teamIdsToQuery.length > 0) {
+    const allMembers = await prisma.teamMember.findMany({
+      where: { teamId: { in: teamIdsToQuery.map((t) => t.teamId) } },
+      select: { teamId: true, userId: true, position: true },
+    });
+
+    for (const actorTeam of teamIdsToQuery) {
+      const maxVisibleRank = actorTeam.rank >= 3 ? 2 : 1;
+      for (const member of allMembers) {
+        if (
+          member.teamId === actorTeam.teamId &&
+          getPositionRank(member.position) <= maxVisibleRank
+        ) {
+          allowedUserIds.add(member.userId);
+        }
+      }
+    }
+  }
+
+  const scope: ActivityLogScope =
+    highestRank >= 3 ? "lead" : highestRank === 2 ? "co_lead" : "own";
+
+  return { scope, allowedUserIds: Array.from(allowedUserIds) };
 }

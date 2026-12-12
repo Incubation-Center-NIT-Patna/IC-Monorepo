@@ -127,7 +127,7 @@ export const SIDEBAR_NAV_GROUPS = [
         label: 'Role Management',
         href: '/role-management',
         icon: Shield,
-        permission: PERMISSIONS.MANAGE_USERS,
+        permission: 'role:read:any',
         roles: [ROLES.SUPER_ADMIN],
       },
     ],

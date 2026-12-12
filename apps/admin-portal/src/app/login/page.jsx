@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import Image from 'next/image';
 import { AlertCircle, Loader2, Shield } from '@/components/icons';
+import ThemeToggle from '@/components/layout/ThemeToggle';
 
 function LoginContent() {
   const { initiateGoogleSignIn, currentUser, isAuthenticated, isLoading } = useAuth();
@@ -47,11 +48,7 @@ function LoginContent() {
 
   useEffect(() => {
     if (!isLoading && isAuthenticated && currentUser) {
-      if (currentUser?.role === 'member' || currentUser?.role === 'Member') {
-        router.replace('/profile');
-      } else {
-        router.replace('/dashboard');
-      }
+      router.replace('/dashboard');
     }
   }, [currentUser, isAuthenticated, isLoading, router]);
 
@@ -68,64 +65,69 @@ function LoginContent() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F1F5F9] text-slate-900 flex flex-col justify-center items-center p-4 antialiased font-sans relative overflow-hidden">
+    <div className="min-h-screen bg-[#F1F5F9] dark:bg-[#090D16] text-slate-900 dark:text-slate-100 flex flex-col justify-center items-center p-4 antialiased font-sans relative overflow-hidden transition-colors">
+      {/* Top-right theme switcher */}
+      <div className="absolute top-4 right-4 z-20">
+        <ThemeToggle />
+      </div>
+
       {/* Subtle institutional background accent */}
       <div
-        className="pointer-events-none absolute inset-x-0 top-0 h-64 bg-gradient-to-b from-[#1E3A8A]/10 to-transparent"
+        className="pointer-events-none absolute inset-x-0 top-0 h-72 bg-gradient-to-b from-[#1E3A8A]/10 dark:from-blue-500/15 to-transparent"
         aria-hidden="true"
       />
 
       <div className="relative w-full max-w-[400px] space-y-5">
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-lg shadow-slate-200/60 overflow-hidden">
+        <div className="bg-white dark:bg-[#111827] rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-lg shadow-slate-200/60 dark:shadow-black/40 overflow-hidden">
           {/* Top Institutional Accent Bar */}
           <div className="h-1.5 w-full bg-gradient-to-r from-[#1E3A8A] via-[#1E40AF] to-[#2563EB]" />
 
           <div className="p-8 sm:p-9 space-y-6 text-center">
             {/* Logo & Title */}
             <div className="space-y-4">
-              <div className="mx-auto w-20 h-20 rounded-2xl bg-gradient-to-b from-slate-50 to-white border border-slate-200/80 flex items-center justify-center p-2 shadow-sm">
+              <div className="mx-auto w-20 h-20 rounded-full overflow-hidden flex items-center justify-center">
                 <Image
                   src="/ic_logo.webp"
                   alt="Incubation Center NIT Patna"
-                  width={68}
-                  height={68}
-                  className="object-contain"
+                  width={80}
+                  height={80}
+                  className="w-full h-full object-cover rounded-full"
                   priority
                 />
               </div>
               <div className="space-y-1">
-                <p className="text-[11px] font-semibold text-[#1E40AF] tracking-[0.14em] uppercase">
+                <p className="text-[11px] font-semibold text-[#1E40AF] dark:text-blue-400 tracking-[0.14em] uppercase">
                   Admin Portal
                 </p>
-                <h1 className="text-2xl font-bold text-slate-900 tracking-tight leading-snug">
+                <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight leading-snug">
                   Incubation Center
                 </h1>
-                <p className="text-[13px] font-medium text-slate-500">
+                <p className="text-[13px] font-medium text-slate-500 dark:text-slate-400">
                   National Institute of Technology Patna
                 </p>
               </div>
             </div>
 
-            <div className="border-t border-slate-100" />
+            <div className="border-t border-slate-100 dark:border-slate-800" />
 
             {/* Error Banner */}
             {errorMessage && (
-              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2.5 text-left text-xs text-rose-700 animate-in fade-in duration-150">
-                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
+              <div className="p-3 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 rounded-xl flex items-start gap-2.5 text-left text-xs text-rose-700 dark:text-rose-400 animate-in fade-in duration-150">
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
                 <span className="leading-snug font-medium">{errorMessage}</span>
               </div>
             )}
 
             {/* Sign-in Action */}
             <div className="space-y-3.5">
-              <p className="text-xs font-medium text-slate-500">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
                 Sign in with your registered Google account
               </p>
               <button
                 type="button"
                 disabled={isRedirecting || isLoading}
                 onClick={handleContinueWithGoogle}
-                className="w-full flex items-center justify-center gap-3 px-5 py-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 active:scale-[0.99] text-slate-800 font-semibold text-sm transition-all cursor-pointer shadow-xs disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/25"
+                className="w-full flex items-center justify-center gap-3 px-5 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/90 hover:bg-slate-50 dark:hover:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 active:scale-[0.99] text-slate-800 dark:text-slate-100 font-semibold text-sm transition-all cursor-pointer shadow-xs disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/25 dark:focus:ring-blue-500/30"
               >
                 {isRedirecting ? (
                   <>
@@ -157,15 +159,15 @@ function LoginContent() {
                 )}
               </button>
 
-              <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
-                <Shield className="w-3 h-3 text-slate-400" />
+              <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500">
+                <Shield className="w-3 h-3 text-slate-400 dark:text-slate-500" />
                 <span>Authorized personnel only</span>
               </div>
             </div>
           </div>
         </div>
 
-        <p className="text-center text-[11px] font-medium text-slate-500">
+        <p className="text-center text-[11px] font-medium text-slate-500 dark:text-slate-400">
           © {new Date().getFullYear()} National Institute of Technology Patna
         </p>
       </div>
@@ -177,8 +179,8 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen flex items-center justify-center bg-[#F1F5F9]">
-          <Loader2 className="w-6 h-6 animate-spin text-[#1E40AF]" />
+        <div className="min-h-screen flex items-center justify-center bg-[#F1F5F9] dark:bg-[#090D16]">
+          <Loader2 className="w-6 h-6 animate-spin text-[#1E40AF] dark:text-blue-400" />
         </div>
       }
     >

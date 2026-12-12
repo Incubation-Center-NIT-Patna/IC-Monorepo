@@ -4,7 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { useRouter } from 'next/navigation';
 import apiClient from '@/lib/api';
 import { getApiBaseUrl } from '@/lib/env';
-import { PERMISSIONS, ROLES } from '@/constants/rbac';
+import { PERMISSIONS, ROLES, getDesignationRank } from '@/constants/rbac';
 
 const AuthContext = createContext(null);
 
@@ -29,11 +29,7 @@ export function AuthProvider({ children }) {
         const userTeams = res.teams || res.user.teams || [];
         const teamAdminFlag =
           Boolean(res.isTeamAdmin) ||
-          userTeams.some((t) =>
-            ['lead', 'co-lead', 'club secretary', 'coordinator'].includes(
-              (t.position || '').toLowerCase()
-            )
-          );
+          userTeams.some((t) => getDesignationRank(t.position) >= 2);
         const normalizedUser = {
           ...res.user,
           role: primaryRole,
@@ -136,7 +132,6 @@ export function AuthProvider({ children }) {
 
     const userRole = roles[0]?.name || currentUser.role;
     if (userRole === ROLES.SUPER_ADMIN || userRole === 'Super Admin') return true;
-    if (roles.some((r) => r.name?.toLowerCase() === 'developer')) return true;
 
     // Check direct match
     if (permissions.includes(permission)) return true;
@@ -151,10 +146,8 @@ export function AuthProvider({ children }) {
       [PERMISSIONS.MANAGE_FAQS]: ['cms_faqs:manage:any', 'cms_faqs:read:any', 'cms_faqs:create:any', 'cms_faqs:update:any', 'cms_faqs:delete:any', 'cms:read:any'],
       [PERMISSIONS.MANAGE_QUERIES]: ['cms_queries:manage:any', 'cms_queries:read:any', 'cms_queries:create:any', 'cms_queries:update:any', 'cms_queries:delete:any', 'cms:read:any'],
       [PERMISSIONS.MANAGE_TEAM]: ['cms_team:manage:any', 'cms_team:read:any', 'cms_team:create:any', 'cms_team:update:any', 'cms_team:delete:any', 'cms:read:any'],
-      [PERMISSIONS.MANAGE_TEAMS]: ['team:read:any', 'team:create:any', 'team:update:any'],
-      [PERMISSIONS.MANAGE_USERS]: ['user:read:any', 'user:create:any', 'user:update:any'],
-      [PERMISSIONS.INDUCTION_VIEW]: ['induction_application:read:any'],
-      [PERMISSIONS.INDUCTION_EVALUATE]: ['induction_evaluation:create:any', 'induction_evaluation:read:any'],
+      [PERMISSIONS.INDUCTION_VIEW]: ['induction_application:read:any', 'induction:read:any', 'induction:manage:any'],
+      [PERMISSIONS.INDUCTION_EVALUATE]: ['induction_evaluation:create:any', 'induction_evaluation:read:any', 'induction_evaluation:read:own', 'induction:create:any', 'induction:update:any', 'induction:manage:any'],
       [PERMISSIONS.INDUCTION_SETTINGS]: ['induction_settings:read:any', 'induction_settings:update:any'],
     };
 
@@ -178,7 +171,6 @@ export function AuthProvider({ children }) {
     if (isSuperAdmin) return true;
     const userRole = roles[0]?.name || currentUser.role;
     if (userRole === ROLES.SUPER_ADMIN || userRole === 'Super Admin') return true;
-    if (roles.some((r) => r.name?.toLowerCase() === 'developer')) return true;
 
     const norm = action === 'view' ? 'read' : action;
     return (
@@ -197,31 +189,36 @@ export function AuthProvider({ children }) {
 
     const userRole = roles[0]?.name || currentUser.role;
     if (userRole === ROLES.SUPER_ADMIN || userRole === 'Super Admin') return true;
-    if (roles.some((r) => r.name?.toLowerCase() === 'developer')) return true;
 
     if (path.startsWith('/profile') || path.startsWith('/activity-log')) return true;
-    if (path === '/dashboard' || path === '/') {
-      return (
-        isTeamAdmin ||
-        permissions.some((p) => !p.endsWith(':own')) ||
-        (userRole !== ROLES.MEMBER && userRole !== 'Member')
-      );
-    }
+    if (path === '/dashboard' || path === '/') return true;
 
     if (path.includes('/main-website/notices')) return hasPermission(PERMISSIONS.MANAGE_NOTICES);
     if (path.includes('/main-website/incubations')) return hasPermission(PERMISSIONS.MANAGE_INCUBATIONS);
     if (path.includes('/main-website/events')) return hasPermission(PERMISSIONS.MANAGE_EVENTS);
-    if (path.includes('/main-website/team')) return hasPermission(PERMISSIONS.MANAGE_TEAM);
+    if (path.includes('/main-website/team')) return isTeamAdmin || hasPermission(PERMISSIONS.MANAGE_TEAM) || hasPermission(PERMISSIONS.MANAGE_TEAMS);
     if (path.includes('/main-website/gallery')) return hasPermission(PERMISSIONS.MANAGE_GALLERY);
     if (path.includes('/main-website/faqs')) return hasPermission(PERMISSIONS.MANAGE_FAQS);
     if (path.includes('/main-website/talks')) return hasPermission(PERMISSIONS.MANAGE_TALKS);
     if (path.includes('/main-website/queries')) return hasPermission(PERMISSIONS.MANAGE_QUERIES);
-    if (path.includes('/users')) return hasPermission(PERMISSIONS.MANAGE_USERS);
-    if (path.includes('/team-management')) return isTeamAdmin || hasPermission(PERMISSIONS.MANAGE_TEAMS) || hasPermission(PERMISSIONS.MANAGE_USERS);
+    if (path.includes('/users')) return isSuperAdmin;
+    if (path.startsWith('/team-management/')) {
+      const targetTeamId = path.split('/')[2]?.split('?')[0];
+      if (isSuperAdmin) return true;
+      return Boolean(
+        targetTeamId &&
+          (currentUser?.teams || []).some(
+            (t) => t.id === targetTeamId && getDesignationRank(t.position) >= 2
+          )
+      );
+    }
+    if (path.includes('/team-management')) return isTeamAdmin || isSuperAdmin;
     if (path.includes('/induction/evaluation')) return hasPermission(PERMISSIONS.INDUCTION_EVALUATE);
     if (path.includes('/induction/settings')) return hasPermission(PERMISSIONS.INDUCTION_SETTINGS);
     if (path.includes('/induction')) return hasPermission(PERMISSIONS.INDUCTION_VIEW);
-    if (path.includes('/role-management')) return isSuperAdmin;
+    if (path.includes('/role-management')) {
+      return isSuperAdmin;
+    }
 
     return false;
   };
@@ -239,11 +236,7 @@ export function AuthProvider({ children }) {
         const userTeams = res.teams || res.user.teams || [];
         const teamAdminFlag =
           Boolean(res.isTeamAdmin) ||
-          userTeams.some((t) =>
-            ['lead', 'co-lead', 'club secretary', 'coordinator'].includes(
-              (t.position || '').toLowerCase()
-            )
-          );
+          userTeams.some((t) => getDesignationRank(t.position) >= 2);
         const normalizedUser = {
           ...res.user,
           role: primaryRole,
@@ -261,10 +254,7 @@ export function AuthProvider({ children }) {
     }
   };
 
-  const isAdmin =
-    isSuperAdmin ||
-    isTeamAdmin ||
-    roles.some((r) => r.name === 'Admin' || r.name === ROLES.ADMIN);
+  const isAdmin = isSuperAdmin || isTeamAdmin;
   const isMember = roles.some((r) => r.name === 'Member' || r.name === ROLES.MEMBER);
   const isDeveloper = roles.some((r) => r.name?.toLowerCase() === 'developer');
   const canAddUser = isSuperAdmin || isDeveloper;

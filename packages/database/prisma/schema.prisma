@@ -65,7 +65,10 @@ model User {
   delegatedTo         PermissionDelegation[] @relation("DelegatedTo")
   assignedTeamTasks   TeamTask[]             @relation("TeamTaskAssignee")
   createdTeamTasks    TeamTask[]             @relation("TeamTaskCreator")
+  requestedMemberRequests TeamMemberRequest[] @relation("RequestedMemberRequests")
+  reviewedMemberRequests  TeamMemberRequest[] @relation("ReviewedMemberRequests")
 
+  @@index([banned, createdAt])
   @@map("user")
 }
 
@@ -237,7 +240,34 @@ model Team {
   memberPermissions    TeamMemberPermission[]
   delegations          PermissionDelegation[]
   tasks                TeamTask[]
+  memberRequests       TeamMemberRequest[]
   @@index([type])
+  @@index([order, name])
+}
+
+model TeamMemberRequest {
+  id            String    @id @default(uuid())
+  teamId        String
+  type          String    // "ADD_NEW" | "ADD_EXISTING" | "DELETE_MEMBER"
+  status        String    @default("PENDING") // "PENDING" | "APPROVED" | "REJECTED"
+  requestedById String
+  targetUserId  String?
+  payload       Json?
+  reviewedById  String?
+  reviewedAt    DateTime?
+  reviewNote    String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  team        Team  @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  requestedBy User  @relation("RequestedMemberRequests", fields: [requestedById], references: [id], onDelete: Cascade)
+  reviewedBy  User? @relation("ReviewedMemberRequests", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([teamId])
+  @@index([status])
+  @@index([status, createdAt])
+  @@index([teamId, status, createdAt])
+  @@index([requestedById])
 }
 
 model TeamPermission {
@@ -274,6 +304,7 @@ model TeamMember {
 
   @@id([teamId, userId])
   @@index([userId])
+  @@index([teamId, order])
 }
 
 // Per-member CRUD permission assignment within a team
@@ -415,6 +446,7 @@ model Application {
 
   @@index([candidateId])
   @@index([studentId])
+  @@index([teamId, currentStatus, createdAt])
 }
 
 model InterviewRound {
@@ -427,6 +459,8 @@ model InterviewRound {
   active               Boolean               @default(true)
   evaluationParameters EvaluationParameter[]
   interviews           Interview[]
+
+  @@index([teamId, roundNumber])
 }
 
 model EvaluationParameter {
@@ -436,6 +470,8 @@ model EvaluationParameter {
   parameterName        String                @db.VarChar(100)
   weighttage           Int
   interviewEvaluations InterviewEvaluation[]
+
+  @@index([roundId])
 }
 
 model Interview {
@@ -451,6 +487,11 @@ model Interview {
   recommendation       String?
   conductAt            DateTime
   interviewEvaluations InterviewEvaluation[]
+
+  @@index([applicationId])
+  @@index([roundId])
+  @@index([InterviewerId])
+  @@index([conductAt])
 }
 
 model InterviewEvaluation {
@@ -923,6 +964,7 @@ model CmsNotice {
 
   @@index([active])
   @@index([tag])
+  @@index([active, createdAt])
 }
 
 model CmsIncubation {
@@ -941,6 +983,7 @@ model CmsIncubation {
 
   @@index([status])
   @@index([sector])
+  @@index([order, createdAt])
 }
 
 model CmsEvent {
@@ -967,6 +1010,7 @@ model CmsEvent {
 
   @@index([status])
   @@index([category])
+  @@index([status, createdAt])
 }
 
 model CmsTeamMember {
@@ -983,6 +1027,7 @@ model CmsTeamMember {
   updatedAt  DateTime @updatedAt
 
   @@index([category])
+  @@index([category, order])
 }
 
 model CmsGalleryItem {
@@ -995,6 +1040,8 @@ model CmsGalleryItem {
   updatedAt DateTime @updatedAt
 
   @@index([category])
+  @@index([category, createdAt])
+  @@index([createdAt])
 }
 
 model CmsFaq {
@@ -1007,6 +1054,7 @@ model CmsFaq {
   updatedAt DateTime @updatedAt
 
   @@index([category])
+  @@index([category, order])
 }
 
 model CmsTalk {
@@ -1018,6 +1066,8 @@ model CmsTalk {
   order     Int      @default(0)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([order, createdAt])
 }
 
 model CmsQuery {
@@ -1036,6 +1086,8 @@ model CmsQuery {
   updatedAt   DateTime  @updatedAt
 
   @@index([status])
+  @@index([status, submittedAt])
+  @@index([submittedAt])
 }
 
 model CmsCategory {
@@ -1069,6 +1121,8 @@ model SystemActivityLog {
   @@index([userId])
   @@index([category])
   @@index([timestamp])
+  @@index([userId, timestamp])
+  @@index([category, timestamp])
 }
 
 model SystemSetting {

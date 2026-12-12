@@ -9,21 +9,21 @@ const SEED_STAFF = [
   {
     email: "mkrmadhukarkumar@gmail.com",
     name: "Madhukar Kumar",
-    roleName: "Admin",
+    roleName: "Member",
   },
 ];
 
 export async function seedSuperAdmin(prisma: PrismaClient): Promise<void> {
-  console.log("\n👑 Seeding Super Admin & Admin users (Passwordless Google OAuth)...");
+  console.log("\n👑 Seeding Super Admin & Member users (Passwordless Google OAuth)...");
 
-  const [superAdminRole, adminRole] = await Promise.all([
+  const [superAdminRole, memberRole] = await Promise.all([
     prisma.role.findUnique({ where: { name: "Super Admin" } }),
-    prisma.role.findUnique({ where: { name: "Admin" } }),
+    prisma.role.findUnique({ where: { name: "Member" } }),
   ]);
 
-  if (!superAdminRole || !adminRole) {
+  if (!superAdminRole || !memberRole) {
     throw new Error(
-      "System roles (Super Admin / Admin) not found - run roles seed step first.",
+      "System roles (Super Admin / Member) not found - run roles seed step first.",
     );
   }
 
@@ -48,7 +48,7 @@ export async function seedSuperAdmin(prisma: PrismaClient): Promise<void> {
     }
 
     const targetRole =
-      account.roleName === "Super Admin" ? superAdminRole : adminRole;
+      account.roleName === "Super Admin" ? superAdminRole : memberRole;
 
     await prisma.userRole.upsert({
       where: { userId_roleId: { userId: user.id, roleId: targetRole.id } },
@@ -57,5 +57,5 @@ export async function seedSuperAdmin(prisma: PrismaClient): Promise<void> {
     });
   }
 
-  console.log(`✅ Super Admin & Admin users ready (Passwordless OAuth)\n`);
+  console.log(`✅ Super Admin & Member users ready (Passwordless OAuth)\n`);
 }

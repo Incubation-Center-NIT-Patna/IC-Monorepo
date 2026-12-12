@@ -6,18 +6,57 @@
 
 export const ROLES = {
   SUPER_ADMIN: 'super_admin',
-  ADMIN: 'admin',
   MEMBER: 'member',
   DEVELOPER: 'developer',
 };
 
+export const DESIGNATION_PRESETS = {
+  OPERATIONAL: ['Lead', 'Co-Lead', 'Member'],
+  GLOBAL: [
+    'President',
+    'Vice President',
+    'Secretary',
+    'Club Secretary',
+    'Joint Secretary',
+    'Treasurer',
+    'Coordinator',
+    'Co-Coordinator',
+    'Member',
+  ],
+  FACULTY: ['Professor-in-Charge', 'Faculty Advisor', 'Member'],
+};
+
+const LEAD_DESIGNATIONS = new Set([
+  'lead',
+  'president',
+  'secretary',
+  'club secretary',
+  'professor-in-charge',
+]);
+
+const CO_LEAD_DESIGNATIONS = new Set([
+  'co-lead',
+  'colead',
+  'vice president',
+  'joint secretary',
+  'treasurer',
+  'coordinator',
+  'co-coordinator',
+  'faculty advisor',
+]);
+
+export function getDesignationRank(position) {
+  const norm = (position || 'member').trim().toLowerCase();
+  if (LEAD_DESIGNATIONS.has(norm)) return 3;
+  if (CO_LEAD_DESIGNATIONS.has(norm)) return 2;
+  return 1;
+}
+
 export const ROLE_LABELS = {
   [ROLES.SUPER_ADMIN]: 'Super Admin',
-  [ROLES.ADMIN]: 'Admin',
   [ROLES.MEMBER]: 'Member',
   [ROLES.DEVELOPER]: 'Developer',
   'Super Admin': 'Super Admin',
-  'Admin': 'Admin',
   'Member': 'Member',
   'Developer': 'Developer',
 };
@@ -34,18 +73,6 @@ export const ROLE_COLORS = {
     text: 'text-purple-700',
     border: 'border-purple-200',
     dot: 'bg-purple-600',
-  },
-  [ROLES.ADMIN]: {
-    bg: 'bg-blue-50',
-    text: 'text-[#1F3BB3]',
-    border: 'border-blue-200',
-    dot: 'bg-[#1F3BB3]',
-  },
-  'Admin': {
-    bg: 'bg-blue-50',
-    text: 'text-[#1F3BB3]',
-    border: 'border-blue-200',
-    dot: 'bg-[#1F3BB3]',
   },
   [ROLES.MEMBER]: {
     bg: 'bg-emerald-50',
@@ -102,21 +129,6 @@ export const PERMISSIONS = {
 
 export const ROLE_PERMISSIONS = {
   [ROLES.SUPER_ADMIN]: Object.values(PERMISSIONS),
-  [ROLES.ADMIN]: [
-    PERMISSIONS.VIEW_PROFILE,
-    PERMISSIONS.EDIT_PROFILE,
-    PERMISSIONS.MANAGE_NOTICES,
-    PERMISSIONS.MANAGE_INCUBATIONS,
-    PERMISSIONS.MANAGE_EVENTS,
-    PERMISSIONS.MANAGE_TALKS,
-    PERMISSIONS.MANAGE_QUERIES,
-    PERMISSIONS.MANAGE_TEAM,
-    PERMISSIONS.MANAGE_GALLERY,
-    PERMISSIONS.MANAGE_FAQS,
-    PERMISSIONS.INDUCTION_VIEW,
-    PERMISSIONS.INDUCTION_EVALUATE,
-    PERMISSIONS.MANAGE_TEAMS,
-  ],
   [ROLES.MEMBER]: [
     PERMISSIONS.VIEW_PROFILE,
     PERMISSIONS.EDIT_PROFILE,

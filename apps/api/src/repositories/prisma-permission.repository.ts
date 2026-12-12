@@ -6,12 +6,14 @@ import type {
   PermissionScope,
   AuthorizationContext,
 } from "@repo/rbac";
+import { getPositionRank } from "../middleware/team-rbac";
 
 export class PrismaPermissionRepository implements PermissionRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
   async getAuthorizationContext(userId: string): Promise<AuthorizationContext> {
-    const [userRoles, teamMemberships] = await Promise.all([
+    const now = new Date();
+    const [userRoles, teamMemberships, memberPerms, delegations] = await Promise.all([
       this.prisma.userRole.findMany({
         where: {
           userId,
@@ -40,6 +42,7 @@ export class PrismaPermissionRepository implements PermissionRepository {
           userId,
         },
         select: {
+          position: true,
           team: {
             select: {
               name: true,
@@ -78,6 +81,19 @@ export class PrismaPermissionRepository implements PermissionRepository {
           },
         },
       }),
+      this.prisma.teamMemberPermission.findMany({
+        where: {
+          userId,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+      }),
+      this.prisma.permissionDelegation.findMany({
+        where: {
+          toUserId: userId,
+          revokedAt: null,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+      }),
     ]);
 
     const permissionMap = new Map<string, PermissionDefinition>();
@@ -107,7 +123,14 @@ export class PrismaPermissionRepository implements PermissionRepository {
     }
 
     // 2. Team-Based Permissions (TBAC) & Team-Assigned Roles
+    // Only Lead-tier designations (rank >= 3: Lead, Secretary, President, etc.)
+    // automatically inherit all permissions/roles held by their team.
+    // Co-Leads and Members only receive access explicitly granted by Lead/Co-Lead/Super Admin.
     for (const tm of teamMemberships) {
+      if (getPositionRank(tm.position) < 3) {
+        continue;
+      }
+
       // Direct Team Permissions (e.g. Media Team -> Gallery)
       for (const tp of tm.team.permissions) {
         addPerm(tp.permission);
@@ -122,6 +145,34 @@ export class PrismaPermissionRepository implements PermissionRepository {
           addPerm(rp.permission);
         }
       }
+    }
+
+    // 3. Explicit Team Member Permissions & Active Delegations
+    const addGranularRecord = (rec: {
+      resource: string;
+      canView: boolean;
+      canCreate: boolean;
+      canUpdate: boolean;
+      canDelete: boolean;
+      exceptionalActions?: string[];
+    }) => {
+      if (rec.canView) addPerm({ resource: rec.resource, action: "read", scope: "any" });
+      if (rec.canCreate) addPerm({ resource: rec.resource, action: "create", scope: "any" });
+      if (rec.canUpdate) addPerm({ resource: rec.resource, action: "update", scope: "any" });
+      if (rec.canDelete) addPerm({ resource: rec.resource, action: "delete", scope: "any" });
+      if (rec.canView && rec.canCreate && rec.canUpdate && rec.canDelete) {
+        addPerm({ resource: rec.resource, action: "manage", scope: "any" });
+      }
+      for (const exc of rec.exceptionalActions || []) {
+        addPerm({ resource: rec.resource, action: exc, scope: "any" });
+      }
+    };
+
+    for (const mp of memberPerms) {
+      addGranularRecord(mp);
+    }
+    for (const del of delegations) {
+      addGranularRecord(del);
     }
 
     return {

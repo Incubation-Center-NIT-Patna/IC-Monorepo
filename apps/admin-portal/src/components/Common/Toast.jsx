@@ -11,33 +11,33 @@ import {
 const VARIANTS = {
   success: {
     icon: CheckCircle2,
-    iconWrap: 'bg-emerald-50 text-emerald-600 border-emerald-200',
-    border: 'border-emerald-200/90',
+    iconWrap: 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/30',
+    border: 'border-emerald-200/90 dark:border-emerald-500/30',
     accent: 'bg-emerald-500',
   },
   error: {
     icon: AlertCircle,
-    iconWrap: 'bg-rose-50 text-rose-600 border-rose-200',
-    border: 'border-rose-200/90',
+    iconWrap: 'bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-500/30',
+    border: 'border-rose-200/90 dark:border-rose-500/30',
     accent: 'bg-rose-500',
   },
   warning: {
     icon: AlertCircle,
-    iconWrap: 'bg-amber-50 text-amber-600 border-amber-200',
-    border: 'border-amber-200/90',
+    iconWrap: 'bg-amber-50 dark:bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-500/30',
+    border: 'border-amber-200/90 dark:border-amber-500/30',
     accent: 'bg-amber-500',
   },
   info: {
     icon: Info,
-    iconWrap: 'bg-blue-50 text-[#1E40AF] border-blue-200',
-    border: 'border-blue-200/90',
-    accent: 'bg-[#1E40AF]',
+    iconWrap: 'bg-blue-50 dark:bg-blue-500/15 text-[#1E40AF] dark:text-blue-400 border-blue-200 dark:border-blue-500/30',
+    border: 'border-blue-200/90 dark:border-blue-500/30',
+    accent: 'bg-[#1E40AF] dark:bg-blue-500',
   },
 };
 
 /**
  * Standard Toast Notification
- * Positioned at top-center (just below the laptop camera).
+ * Positioned at top-center.
  */
 export default function Toast({ toast, onClose, duration = 3000 }) {
   useEffect(() => {
@@ -60,7 +60,7 @@ export default function Toast({ toast, onClose, duration = 3000 }) {
       <div
         role="alert"
         aria-live="polite"
-        className={`pointer-events-auto relative overflow-hidden flex items-center gap-3 pl-3.5 pr-3 py-2.5 rounded-xl border ${variant.border} bg-white/95 backdrop-blur-md shadow-lg shadow-slate-900/10 animate-in fade-in slide-in-from-top-3 duration-200 w-auto min-w-[280px] max-w-md`}
+        className={`pointer-events-auto relative overflow-hidden flex items-center gap-3 pl-3.5 pr-3 py-2.5 rounded-xl border ${variant.border} bg-white/95 dark:bg-[#111827]/95 backdrop-blur-md shadow-xl shadow-slate-900/10 dark:shadow-black/40 animate-in fade-in slide-in-from-top-3 duration-200 w-auto min-w-[280px] max-w-md`}
       >
         <span
           className={`absolute left-0 top-0 bottom-0 w-1 ${variant.accent}`}
@@ -71,7 +71,7 @@ export default function Toast({ toast, onClose, duration = 3000 }) {
         >
           <Icon className="w-4 h-4" />
         </span>
-        <p className="text-xs sm:text-[13px] font-semibold text-slate-800 flex-1 leading-snug">
+        <p className="text-xs sm:text-[13px] font-semibold text-slate-800 dark:text-slate-100 flex-1 leading-snug">
           {toast.message}
         </p>
         {onClose && (
@@ -79,7 +79,7 @@ export default function Toast({ toast, onClose, duration = 3000 }) {
             type="button"
             onClick={onClose}
             aria-label="Close notification"
-            className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0 cursor-pointer"
+            className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>

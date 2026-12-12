@@ -27,13 +27,13 @@ export default function DashboardLayoutShell({ children }) {
   }
 
   return (
-    <div className="min-h-screen text-slate-900 flex flex-col antialiased font-sans" style={{ backgroundColor: 'var(--bg-main)' }}>
+    <div className="min-h-screen bg-[var(--bg-main)] text-[var(--text-primary)] flex flex-col antialiased font-sans transition-colors duration-200">
       <Sidebar isOpen={isSidebarOpen} setIsOpen={setIsSidebarOpen} />
 
-      <div className="flex-1 flex flex-col lg:pl-72 min-h-screen transition-all duration-300" style={{ backgroundColor: 'var(--bg-main)' }}>
+      <div className="flex-1 flex flex-col lg:pl-72 min-h-screen transition-all duration-300 bg-[var(--bg-main)]">
         <AdminHeader setIsSidebarOpen={setIsSidebarOpen} />
 
-        <main className="flex-1 w-full max-w-[1680px] mx-auto p-4 sm:p-6" style={{ backgroundColor: 'var(--bg-main)' }}>
+        <main className="flex-1 w-full max-w-[1680px] mx-auto p-4 sm:p-6 lg:p-7">
           {children}
         </main>
       </div>

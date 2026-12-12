@@ -22,7 +22,7 @@ import {
   CheckCircle2,
 } from '@/components/icons';
 
-const CORE_ROLE_ORDER = ['Super Admin', 'Admin', 'Developer', 'Member'];
+const CORE_ROLE_ORDER = ['Super Admin', 'Developer', 'Member'];
 
 function sortRoles(list = []) {
   return [...list].sort((a, b) => {
@@ -38,7 +38,7 @@ function sortRoles(list = []) {
 const RESOURCE_BUNDLES = [
   {
     id: 'induction',
-    label: 'Induction Services',
+    label: 'Induction',
     matchResources: [
       'induction',
       'induction_application',
@@ -47,11 +47,6 @@ const RESOURCE_BUNDLES = [
       'induction_settings',
       'induction_account',
     ],
-  },
-  {
-    id: 'teams',
-    label: 'Teams',
-    matchResources: ['team'],
   },
   {
     id: 'inquiries',
@@ -267,7 +262,7 @@ export default function RoleManagementPage() {
         header: 'Role Name',
         sortable: true,
         render: (role) => (
-          <span className="font-bold text-slate-900 text-sm">{role.name}</span>
+          <span className="font-bold text-slate-900 dark:text-white text-sm">{role.name}</span>
         ),
       },
       {
@@ -304,7 +299,7 @@ export default function RoleManagementPage() {
               ))}
             </div>
           ) : (
-            <span className="text-[11px] text-slate-400 italic">
+            <span className="text-[11px] text-slate-400 dark:text-slate-500 italic">
               No resources assigned
             </span>
           );
@@ -321,7 +316,7 @@ export default function RoleManagementPage() {
 
           if (isSuper) {
             return (
-              <span className="inline-flex items-center gap-1 text-[11px] text-slate-400 font-semibold">
+              <span className="inline-flex items-center gap-1 text-[11px] text-slate-400 dark:text-slate-500 font-semibold">
                 <Lock className="w-3.5 h-3.5" />
                 Locked
               </span>
@@ -385,8 +380,8 @@ export default function RoleManagementPage() {
 
         {/* Roles DataTable */}
         {isLoading ? (
-          <div className="p-12 text-center text-slate-500 bg-white rounded-md border border-[#E2E8F0] shadow-xs flex flex-col items-center justify-center gap-2">
-            <Loader2 className="w-6 h-6 animate-spin text-[#1E40AF]" />
+          <div className="p-12 text-center text-slate-500 dark:text-slate-400 bg-white dark:bg-[#111827] rounded-md border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col items-center justify-center gap-2">
+            <Loader2 className="w-6 h-6 animate-spin text-[#1E40AF] dark:text-blue-400" />
             <p className="text-xs">Loading roles...</p>
           </div>
         ) : (
@@ -403,18 +398,18 @@ export default function RoleManagementPage() {
 
         {/* Create / Edit Role Modal */}
         {isModalOpen && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]">
-            <div className="bg-white opacity-100 rounded-xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col border border-slate-200 overflow-hidden">
-              <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/60 dark:bg-black/80">
+            <div className="bg-white dark:bg-[#0E131D] opacity-100 rounded-lg shadow-lg dark:shadow-[0_12px_32px_rgba(0,0,0,0.65)] dark:ring-1 dark:ring-white/[0.06] w-full max-w-2xl max-h-[90vh] flex flex-col border border-slate-200 dark:border-[#28354E] overflow-hidden">
+              <div className="px-6 py-4 border-b border-slate-200 dark:border-[#1E273B] flex items-center justify-between bg-slate-50/70 dark:bg-[#090D14]">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-lg bg-blue-50 text-[#1E40AF] flex items-center justify-center">
+                  <div className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-500/15 text-[#1E40AF] dark:text-blue-400 flex items-center justify-center">
                     <Shield className="w-5 h-5" />
                   </div>
                   <div>
-                    <h3 className="font-bold text-slate-900 text-sm">
+                    <h3 className="font-bold text-slate-900 dark:text-white text-sm">
                       {editingRole ? 'Edit Role' : 'Add Role'}
                     </h3>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
                       Assign resource access permissions for this role.
                     </p>
                   </div>
@@ -422,7 +417,7 @@ export default function RoleManagementPage() {
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="text-slate-400 hover:text-slate-700 p-1.5 rounded-md hover:bg-slate-100 cursor-pointer"
+                  className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -430,7 +425,7 @@ export default function RoleManagementPage() {
 
               <form onSubmit={handleSaveRole} className="flex-1 overflow-y-auto p-6 space-y-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     Role Name <span className="text-rose-500">*</span>
                   </label>
                   <Input
@@ -445,10 +440,10 @@ export default function RoleManagementPage() {
 
                 <div>
                   <div className="flex items-center justify-between mb-2">
-                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                       Assigned Resources
                     </label>
-                    <span className="text-[11px] text-[#1E40AF] font-semibold">
+                    <span className="text-[11px] text-[#1E40AF] dark:text-blue-400 font-semibold">
                       {roleForm.bundleIds.length} / {resourceBundles.length} selected
                     </span>
                   </div>
@@ -463,8 +458,8 @@ export default function RoleManagementPage() {
                           onClick={() => toggleBundle(bundle.id)}
                           className={`px-3 py-2.5 rounded-lg border text-left text-xs font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                             selected
-                              ? 'bg-blue-50 border-blue-200 text-[#1E40AF]'
-                              : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+                              ? 'bg-blue-50 dark:bg-blue-500/15 border-blue-200 dark:border-blue-500/30 text-[#1E40AF] dark:text-blue-300'
+                              : 'bg-white dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
                           }`}
                         >
                           <span className="truncate">{bundle.label}</span>
@@ -475,7 +470,7 @@ export default function RoleManagementPage() {
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
                   <Button
                     type="button"
                     variant="outline"
@@ -489,10 +484,9 @@ export default function RoleManagementPage() {
                     type="submit"
                     variant="primary"
                     size="sm"
-                    icon={savingRole ? Loader2 : Save}
                     disabled={savingRole || !roleForm.name.trim()}
                   >
-                    {savingRole ? 'Saving...' : editingRole ? 'Save Changes' : 'Create Role'}
+                    {savingRole ? 'Saving...' : editingRole ? 'Save' : 'Create Role'}
                   </Button>
                 </div>
               </form>

@@ -134,7 +134,7 @@ export default function GalleryManagementPage() {
             <Card key={item.id} padding="p-0" className="group overflow-hidden flex flex-col justify-between">
               <div
                 onClick={() => setViewerIndex(idx)}
-                className="relative h-44 w-full bg-[#F8FAFC] overflow-hidden cursor-pointer"
+                className="relative h-44 w-full bg-slate-50 dark:bg-slate-900/70 overflow-hidden cursor-pointer"
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
@@ -142,21 +142,21 @@ export default function GalleryManagementPage() {
                   alt={item.title}
                   className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                 />
-                <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-sm text-[10px] font-semibold uppercase bg-white/90 text-slate-900 border border-[#E2E8F0]">
+                <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-sm text-[10px] font-semibold uppercase bg-white/90 dark:bg-slate-900/90 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700">
                   {item.category}
                 </span>
               </div>
 
-              <div className="p-3 flex items-center justify-between bg-white border-t border-[#E2E8F0]">
+              <div className="p-3 flex items-center justify-between bg-white dark:bg-[#111827] border-t border-slate-200 dark:border-slate-800">
                 <div className="min-w-0 pr-2">
-                  <h3 className="text-xs font-bold text-slate-900 truncate">{item.title}</h3>
-                  <div className="flex items-center gap-1 text-[10px] text-slate-500 mt-0.5 font-medium">
-                    <Calendar className="w-3 h-3 text-slate-400" />
+                  <h3 className="text-xs font-bold text-slate-900 dark:text-white truncate">{item.title}</h3>
+                  <div className="flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 font-medium">
+                    <Calendar className="w-3 h-3 text-slate-400 dark:text-slate-500" />
                     <span>{item.date}</span>
                   </div>
                 </div>
 
-                <Button variant="outline" size="xs" icon={Trash2} className="hover:bg-rose-50 text-slate-400 hover:text-rose-600" onClick={() => setDeleteId(item.id)} />
+                <Button variant="outline" size="xs" icon={Trash2} className="hover:bg-rose-50 dark:hover:bg-rose-500/15 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400" onClick={() => setDeleteId(item.id)} />
               </div>
             </Card>
           ))}
@@ -173,11 +173,11 @@ export default function GalleryManagementPage() {
 
         {/* Modal: Add Media */}
         {isModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in">
-            <div className="w-full max-w-md max-h-[90vh] overflow-y-auto my-auto rounded-md bg-white border border-[#E2E8F0] p-5 shadow-xl space-y-4 animate-in zoom-in-95 font-sans">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 dark:bg-black/70 backdrop-blur-xs animate-in fade-in">
+            <div className="w-full max-w-md max-h-[90vh] overflow-y-auto my-auto rounded-md bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-5 shadow-xl space-y-4 animate-in zoom-in-95 font-sans">
               <Card.Header>
                 <Card.Title>Add Photo to Gallery</Card.Title>
-                <button onClick={() => setIsModalOpen(false)} className="p-1 text-slate-400 hover:text-slate-800 rounded-md hover:bg-slate-100">
+                <button onClick={() => setIsModalOpen(false)} className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800">
                   <X className="w-4 h-4" />
                 </button>
               </Card.Header>
@@ -188,9 +188,9 @@ export default function GalleryManagementPage() {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <div className="flex items-center justify-between mb-1 text-xs">
-                      <label className="block text-slate-700 font-semibold">Category</label>
+                      <label className="block text-slate-700 dark:text-slate-300 font-semibold">Category</label>
                       {isSuperAdmin && (
-                        <button type="button" onClick={() => setShowAddCat((p) => !p)} className="text-[10px] text-[#1E40AF] hover:underline font-semibold">
+                        <button type="button" onClick={() => setShowAddCat((p) => !p)} className="text-[10px] text-[#1E40AF] dark:text-blue-400 hover:underline font-semibold">
                           + Add Category
                         </button>
                       )}
@@ -214,9 +214,9 @@ export default function GalleryManagementPage() {
                   placeholder="Upload gallery image or paste URL"
                 />
 
-                <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-3 border-t border-[#E2E8F0]">
+                <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
                   <Button variant="outline" onClick={() => setIsModalOpen(false)} className="w-full sm:w-auto">Cancel</Button>
-                  <Button type="submit" variant="primary" icon={Save} className="w-full sm:w-auto">Upload Photo</Button>
+                  <Button type="submit" variant="primary" className="w-full sm:w-auto">Save</Button>
                 </div>
               </form>
             </div>

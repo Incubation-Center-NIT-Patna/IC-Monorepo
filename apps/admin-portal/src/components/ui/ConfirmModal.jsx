@@ -7,30 +7,30 @@ import Button from './Button';
 
 const MODAL_THEMES = {
   danger: {
-    cardBorder: 'border-rose-200',
-    headerText: 'text-rose-700',
-    iconWrap: 'bg-rose-50 text-rose-600 border-rose-100',
+    cardBorder: 'border-rose-200 dark:border-red-500/35',
+    headerText: 'text-rose-700 dark:text-red-400',
+    iconWrap: 'bg-rose-50 dark:bg-red-500/18 text-rose-600 dark:text-red-400 border-rose-100 dark:border-red-500/35',
     buttonVariant: 'danger',
     Icon: AlertCircle,
   },
   primary: {
-    cardBorder: 'border-blue-200',
-    headerText: 'text-[#1E40AF]',
-    iconWrap: 'bg-blue-50 text-[#1E40AF] border-blue-100',
+    cardBorder: 'border-blue-200 dark:border-blue-500/35',
+    headerText: 'text-[#1E40AF] dark:text-blue-400',
+    iconWrap: 'bg-blue-50 dark:bg-blue-500/18 text-[#1E40AF] dark:text-blue-400 border-blue-100 dark:border-blue-500/35',
     buttonVariant: 'primary',
     Icon: Info,
   },
   success: {
-    cardBorder: 'border-emerald-200',
-    headerText: 'text-emerald-700',
-    iconWrap: 'bg-emerald-50 text-emerald-600 border-emerald-100',
+    cardBorder: 'border-emerald-200 dark:border-emerald-500/35',
+    headerText: 'text-emerald-700 dark:text-emerald-400',
+    iconWrap: 'bg-emerald-50 dark:bg-emerald-500/18 text-emerald-600 dark:text-emerald-400 border-emerald-100 dark:border-emerald-500/35',
     buttonVariant: 'emerald',
     Icon: CheckCircle2,
   },
   emerald: {
-    cardBorder: 'border-emerald-200',
-    headerText: 'text-emerald-700',
-    iconWrap: 'bg-emerald-50 text-emerald-600 border-emerald-100',
+    cardBorder: 'border-emerald-200 dark:border-emerald-500/35',
+    headerText: 'text-emerald-700 dark:text-emerald-400',
+    iconWrap: 'bg-emerald-50 dark:bg-emerald-500/18 text-emerald-600 dark:text-emerald-400 border-emerald-100 dark:border-emerald-500/35',
     buttonVariant: 'emerald',
     Icon: CheckCircle2,
   },
@@ -59,18 +59,16 @@ export default function ConfirmModal({
       style={{ zIndex: 9999 }}
     >
       <div
-        className="fixed inset-0 agy-backdrop-in"
-        style={{ backgroundColor: 'rgba(15, 23, 42, 0.55)' }}
+        className="fixed inset-0 agy-backdrop-in bg-slate-950/60 dark:bg-black/80"
         onClick={onClose}
       />
       <div
-        className={`relative w-full max-w-sm rounded-xl border ${theme.cardBorder} p-5 shadow-2xl space-y-4 font-sans agy-modal-in`}
-        style={{ backgroundColor: '#ffffff', zIndex: 1 }}
+        className={`relative z-10 w-full max-w-sm rounded-lg border ${theme.cardBorder} bg-white dark:bg-[#0E131D] p-5 shadow-lg dark:shadow-[0_12px_32px_rgba(0,0,0,0.65)] dark:ring-1 dark:ring-white/[0.06] space-y-4 font-sans agy-modal-in`}
         role="dialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+        <div className="flex items-center justify-between border-b border-slate-200 dark:border-[#1B202C] pb-3">
           <div className={`flex items-center gap-2.5 font-bold text-sm ${theme.headerText}`}>
             <span
               className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${theme.iconWrap}`}
@@ -82,15 +80,15 @@ export default function ConfirmModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+            className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#121622] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <p className="text-xs text-slate-600 leading-relaxed">{message}</p>
+        <p className="text-xs text-slate-600 dark:text-slate-200 leading-relaxed">{message}</p>
 
-        <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
+        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-[#1B202C]">
           <Button variant="secondary" size="sm" onClick={onClose}>
             Cancel
           </Button>

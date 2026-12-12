@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
 import { cloudinaryService } from "../../lib/cloudinary";
 import { requireAuth } from "../../middleware/auth";
+import { permissionService } from "../../rbac";
 
 export const uploadRoutes: FastifyPluginAsync = async (app) => {
   app.addHook("preHandler", requireAuth);
@@ -12,9 +13,18 @@ export const uploadRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.delete("/", async (request, reply) => {
+    const user = (request as any).user;
+    const auth = await permissionService.getAuthorizationContext(user.id);
+    const hasDeletePerm =
+      auth.isSuperAdmin ||
+      auth.permissions.some((p) => p.scope === "any" && (p.action === "delete" || p.action === "manage" || p.action === "update"));
+    if (!hasDeletePerm) {
+      return reply.status(403).send({ success: false, message: "Forbidden: Insufficient permissions to delete uploaded assets" });
+    }
+
     const body = (request.body || {}) as { publicId?: string };
-    if (!body.publicId) {
-      return reply.status(400).send({ success: false, message: "publicId is required" });
+    if (!body.publicId || !/^[a-zA-Z0-9/_-]+$/.test(body.publicId) || body.publicId.includes("..")) {
+      return reply.status(400).send({ success: false, message: "Valid publicId is required" });
     }
     const deleted = await cloudinaryService.deleteAsset(body.publicId);
     return reply.send({ success: deleted });

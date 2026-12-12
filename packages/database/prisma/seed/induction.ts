@@ -7,7 +7,7 @@ export async function seedInduction(prisma: PrismaClient): Promise<void> {
   const allTeams = [
     {
       id: "team-global",
-      name: "Executive & Global Leadership",
+      name: "Executive",
       description: "Club Secretary, Student Coordinators, and Executive Leads",
       type: "GLOBAL" as const,
       order: 0,

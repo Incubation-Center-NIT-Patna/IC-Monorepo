@@ -173,6 +173,28 @@ export const TeamService = {
       throw err;
     }
   },
+
+  // Team member add/remove approval requests
+  getMemberRequests: async (params = {}) => {
+    const query = new URLSearchParams();
+    if (params.status) query.set('status', params.status);
+    if (params.teamId) query.set('teamId', params.teamId);
+    const qs = query.toString();
+    const res = await apiClient.get(`/teams/member-requests${qs ? `?${qs}` : ''}`);
+    return res.requests || [];
+  },
+
+  approveMemberRequest: async (requestId) => {
+    const res = await apiClient.post(`/teams/member-requests/${requestId}/approve`);
+    return res;
+  },
+
+  rejectMemberRequest: async (requestId, reviewNote = '') => {
+    const res = await apiClient.post(`/teams/member-requests/${requestId}/reject`, {
+      reviewNote,
+    });
+    return res;
+  },
 };
 
 export default TeamService;

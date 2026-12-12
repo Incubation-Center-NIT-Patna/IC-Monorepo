@@ -107,8 +107,8 @@ export default function InductionPortalOverviewPage() {
       sortable: true,
       render: (cand) => (
         <div>
-          <p className="font-semibold text-slate-900">{cand.name}</p>
-          <p className="text-[11px] text-slate-500">{cand.email}</p>
+          <p className="font-semibold text-slate-900 dark:text-white">{cand.name}</p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">{cand.email}</p>
         </div>
       ),
     },
@@ -118,8 +118,8 @@ export default function InductionPortalOverviewPage() {
       sortable: true,
       render: (cand) => (
         <div>
-          <p className="font-mono text-xs text-slate-800">{cand.rollNo}</p>
-          <p className="text-[11px] text-slate-500">{cand.branch}</p>
+          <p className="font-mono text-xs text-slate-800 dark:text-slate-200">{cand.rollNo}</p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">{cand.branch}</p>
         </div>
       ),
     },
@@ -128,7 +128,7 @@ export default function InductionPortalOverviewPage() {
       header: 'Domain',
       sortable: true,
       render: (cand) => (
-        <span className="font-medium text-slate-800">{cand.domain}</span>
+        <span className="font-medium text-slate-800 dark:text-slate-200">{cand.domain}</span>
       ),
     },
     {
@@ -136,7 +136,7 @@ export default function InductionPortalOverviewPage() {
       header: 'Score',
       sortable: true,
       render: (cand) => (
-        <span className="font-semibold text-[#1E40AF]">
+        <span className="font-semibold text-[#1E40AF] dark:text-blue-400">
           {typeof cand.score === 'number' && cand.score > 0
             ? `${cand.score}/100`
             : cand.score || 'Pending'}
@@ -174,8 +174,8 @@ export default function InductionPortalOverviewPage() {
           <div className="flex items-center justify-end gap-2">
             {isSelected && (
               cand.isUserCreated ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30">
+                  <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
                   <span>User Created</span>
                 </span>
               ) : (
@@ -184,26 +184,26 @@ export default function InductionPortalOverviewPage() {
                   onClick={() => handleCreateUser(cand)}
                   disabled={creatingUserId === cand.id}
                   aria-label="Create User"
-                  className="group/btn relative inline-flex items-center justify-center w-7 h-7 rounded bg-[#1E40AF] hover:bg-[#1E3A8A] text-white shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+                  className="group/btn relative inline-flex items-center justify-center w-7 h-7 rounded bg-[#1E40AF] dark:bg-blue-600 hover:bg-[#1E3A8A] dark:hover:bg-blue-500 text-white shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
                 >
                   {creatingUserId === cand.id ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
                     <UserPlus className="w-3.5 h-3.5" />
                   )}
-                  <span className="pointer-events-none absolute bottom-full mb-1.5 right-0 whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-[11px] font-semibold text-white opacity-0 shadow-sm transition-opacity group-hover/btn:opacity-100 z-30">
+                  <span className="pointer-events-none absolute bottom-full mb-1.5 right-0 whitespace-nowrap rounded-md bg-slate-900 dark:bg-slate-800 px-2 py-1 text-[11px] font-semibold text-white opacity-0 shadow-sm transition-opacity group-hover/btn:opacity-100 z-30 border border-transparent dark:border-slate-700">
                     Create User
                   </span>
                 </button>
               )
             )}
             <Link
-              href={`/evaluation?candidateId=${cand.id}`}
+              href={`/induction/evaluation?candidateId=${cand.id}`}
               aria-label="Evaluate Candidate"
-              className="group/btn relative inline-flex items-center justify-center w-7 h-7 rounded border border-[#E2E8F0] bg-white text-[#1E40AF] hover:bg-blue-50 transition-colors"
+              className="group/btn relative inline-flex items-center justify-center w-7 h-7 rounded border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] text-[#1E40AF] dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-slate-800/60 transition-colors"
             >
               <ClipboardCheck className="w-3.5 h-3.5" />
-              <span className="pointer-events-none absolute bottom-full mb-1.5 right-0 whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-[11px] font-semibold text-white opacity-0 shadow-sm transition-opacity group-hover/btn:opacity-100 z-30">
+              <span className="pointer-events-none absolute bottom-full mb-1.5 right-0 whitespace-nowrap rounded-md bg-slate-900 dark:bg-slate-800 px-2 py-1 text-[11px] font-semibold text-white opacity-0 shadow-sm transition-opacity group-hover/btn:opacity-100 z-30 border border-transparent dark:border-slate-700">
                 Evaluate Candidate
               </span>
             </Link>
@@ -230,20 +230,20 @@ export default function InductionPortalOverviewPage() {
                 onClick={loadData}
                 disabled={isLoading}
                 aria-label="Refresh"
-                className="group relative inline-flex items-center justify-center w-9 h-9 rounded-lg border border-[#E2E8F0] bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50 transition-colors cursor-pointer"
+                className="group relative inline-flex items-center justify-center w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white disabled:opacity-50 transition-colors cursor-pointer"
               >
                 <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
-                <span className="pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-[11px] font-semibold text-white opacity-0 shadow-sm transition-opacity group-hover:opacity-100 z-20">
+                <span className="pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-900 dark:bg-slate-800 px-2 py-1 text-[11px] font-semibold text-white opacity-0 shadow-sm transition-opacity group-hover:opacity-100 z-20 border border-transparent dark:border-slate-700">
                   Refresh
                 </span>
               </button>
               <Link
-                href="/evaluation"
+                href="/induction/evaluation"
                 aria-label="Evaluate Candidates"
-                className="group relative inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#1E40AF] hover:bg-[#1E3A8A] text-white shadow-xs transition-colors"
+                className="group relative inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#1E40AF] dark:bg-blue-600 hover:bg-[#1E3A8A] dark:hover:bg-blue-500 text-white shadow-xs transition-colors"
               >
                 <ClipboardCheck className="w-4 h-4" />
-                <span className="pointer-events-none absolute -bottom-8 right-0 whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-[11px] font-semibold text-white opacity-0 shadow-sm transition-opacity group-hover:opacity-100 z-20">
+                <span className="pointer-events-none absolute -bottom-8 right-0 whitespace-nowrap rounded-md bg-slate-900 dark:bg-slate-800 px-2 py-1 text-[11px] font-semibold text-white opacity-0 shadow-sm transition-opacity group-hover:opacity-100 z-20 border border-transparent dark:border-slate-700">
                   Evaluate Candidates
                 </span>
               </Link>
@@ -253,63 +253,63 @@ export default function InductionPortalOverviewPage() {
 
         {/* Optional Error Banner */}
         {error && (
-          <div className="p-3 bg-amber-50 border border-amber-200 rounded-md flex items-center gap-2 text-xs text-amber-800">
-            <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
+          <div className="p-3 bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 rounded-md flex items-center gap-2 text-xs text-amber-800 dark:text-amber-300">
+            <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
             <span>{error}</span>
           </div>
         )}
 
         {/* Stats Grid */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <CardWrapper className="p-3.5 hover:border-slate-300 transition-colors">
+          <CardWrapper className="p-3.5 hover:border-slate-300 dark:hover:border-slate-700 transition-colors">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                 Applicants
               </span>
-              <Users className="w-4 h-4 text-[#1E40AF]" />
+              <Users className="w-4 h-4 text-[#1E40AF] dark:text-blue-400" />
             </div>
-            <div className="mt-1.5 text-xl font-bold text-slate-900">
+            <div className="mt-1.5 text-xl font-bold text-slate-900 dark:text-white">
               {isLoading ? '...' : stats.total}
             </div>
           </CardWrapper>
 
-          <CardWrapper className="p-3.5 hover:border-slate-300 transition-colors">
+          <CardWrapper className="p-3.5 hover:border-slate-300 dark:hover:border-slate-700 transition-colors">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                 Interviewed
               </span>
-              <Clock className="w-4 h-4 text-amber-600" />
+              <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400" />
             </div>
-            <div className="mt-1.5 text-xl font-bold text-amber-600">
+            <div className="mt-1.5 text-xl font-bold text-amber-600 dark:text-amber-400">
               {isLoading ? '...' : stats.interviewed}
             </div>
           </CardWrapper>
 
-          <CardWrapper className="p-3.5 hover:border-slate-300 transition-colors">
+          <CardWrapper className="p-3.5 hover:border-slate-300 dark:hover:border-slate-700 transition-colors">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                 Selected
               </span>
-              <Award className="w-4 h-4 text-emerald-600" />
+              <Award className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
             </div>
-            <div className="mt-1.5 text-xl font-bold text-emerald-600">
+            <div className="mt-1.5 text-xl font-bold text-emerald-600 dark:text-emerald-400">
               {isLoading ? '...' : stats.selected}
             </div>
           </CardWrapper>
 
-          <CardWrapper className="p-3.5 hover:border-slate-300 transition-colors">
+          <CardWrapper className="p-3.5 hover:border-slate-300 dark:hover:border-slate-700 transition-colors">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                 Induction Settings
               </span>
-              <Sliders className="w-4 h-4 text-purple-600" />
+              <Sliders className="w-4 h-4 text-purple-600 dark:text-purple-400" />
             </div>
             <Link
-              href="/settings"
-              className="mt-1.5 text-xs font-semibold text-[#1E40AF] hover:underline flex items-center gap-1"
+              href="/induction/settings"
+              className="group/arrow mt-1.5 text-xs font-semibold text-[#1E40AF] dark:text-blue-400 hover:underline flex items-center gap-1"
             >
               <span>Manage Criteria</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              <ArrowRight className="w-3.5 h-3.5 opacity-0 -translate-x-1 group-hover/arrow:opacity-100 group-hover/arrow:translate-x-0 transition-all duration-150" />
             </Link>
           </CardWrapper>
         </div>
@@ -317,12 +317,12 @@ export default function InductionPortalOverviewPage() {
         {/* Candidate Selection Records Table */}
         <div className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Candidate Selection Records
             </h2>
             <Link
-              href="/evaluation"
-              className="text-xs text-[#1E40AF] font-semibold hover:underline"
+              href="/induction/evaluation"
+              className="text-xs text-[#1E40AF] dark:text-blue-400 font-semibold hover:underline"
             >
               Evaluation Portal &rarr;
             </Link>

@@ -15,8 +15,8 @@ import {
   Edit2,
   Trash2,
   CheckCircle,
-  XCircle,
-  Save,
+  Archive,
+  Clock,
   X,
   Loader2,
 } from '@/components/icons';
@@ -28,14 +28,20 @@ export default function NoticesManagementPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [newCatInput, setNewCatInput] = useState('');
   const [showAddCat, setShowAddCat] = useState(false);
+  const [formError, setFormError] = useState('');
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [deleteId, setDeleteId] = useState(null);
+  const getTodayDate = () => {
+    const d = new Date();
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().split('T')[0];
+  };
+
   const [formData, setFormData] = useState({
     title: '',
     tag: 'Incubation',
-    date: new Date().toISOString().split('T')[0],
+    date: getTodayDate(),
     priority: 'High',
     link: '',
     description: '',
@@ -75,10 +81,11 @@ export default function NoticesManagementPage() {
 
   const handleOpenAdd = () => {
     setEditingItem(null);
+    setFormError('');
     setFormData({
       title: '',
       tag: categories[0] || 'Incubation',
-      date: new Date().toISOString().split('T')[0],
+      date: getTodayDate(),
       priority: 'High',
       link: '',
       description: '',
@@ -89,10 +96,13 @@ export default function NoticesManagementPage() {
 
   const handleOpenEdit = (item) => {
     setEditingItem(item);
+    setFormError('');
+    const rawDate = item.date || '';
+    const dateOnly = rawDate ? rawDate.slice(0, 10) : getTodayDate();
     setFormData({
       title: item.title,
       tag: item.tag || categories[0] || 'Incubation',
-      date: item.date || new Date().toISOString().split('T')[0],
+      date: dateOnly,
       priority: item.priority || 'Medium',
       link: item.link || '',
       description: item.description || '',
@@ -104,14 +114,31 @@ export default function NoticesManagementPage() {
   const handleSave = async (e) => {
     e.preventDefault();
     if (!formData.title.trim()) return;
+    setFormError('');
 
-    if (editingItem) {
-      await ContentService.updateItem('notices', editingItem.id, formData);
-    } else {
-      await ContentService.addItem('notices', formData);
+    const rawLink = (formData.link || '').trim();
+    const normalizedLink = !rawLink
+      ? ''
+      : /^(https?:\/\/|\/|#)/i.test(rawLink)
+        ? rawLink
+        : `https://${rawLink}`;
+
+    const payload = {
+      ...formData,
+      link: normalizedLink,
+    };
+
+    try {
+      if (editingItem) {
+        await ContentService.updateItem('notices', editingItem.id, payload);
+      } else {
+        await ContentService.addItem('notices', payload);
+      }
+      await loadData();
+      setIsModalOpen(false);
+    } catch (err) {
+      setFormError(err?.response?.data?.error || err?.message || 'Failed to save notice.');
     }
-    await loadData();
-    setIsModalOpen(false);
   };
 
   const handleConfirmDelete = async () => {
@@ -149,12 +176,12 @@ export default function NoticesManagementPage() {
               sortable: true,
               render: (notice) => (
                 <div className="max-w-md">
-                  <div className="font-semibold text-slate-900 hover:text-[#1E40AF] transition-colors">
+                  <div className="font-semibold text-slate-900 dark:text-white hover:text-[#1E40AF] dark:hover:text-blue-400 transition-colors">
                     {notice.title}
                   </div>
                   {notice.description && (
-                    <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">
-                      {notice.description}
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">
+                      {notice.description.replace(/<[^>]*>?/gm, '')}
                     </p>
                   )}
                 </div>
@@ -170,7 +197,10 @@ export default function NoticesManagementPage() {
               key: 'date',
               header: 'Date',
               sortable: true,
-              render: (notice) => <span className="text-slate-500 font-medium">{notice.date}</span>,
+              render: (notice) => {
+                const dateOnly = (notice.date || '').slice(0, 10);
+                return <span className="text-slate-500 dark:text-slate-300 font-medium">{dateOnly}</span>;
+              },
             },
             {
               key: 'priority',
@@ -186,13 +216,28 @@ export default function NoticesManagementPage() {
               key: 'active',
               header: 'Status',
               sortable: true,
-              render: (notice) => (
-                <button onClick={() => toggleActive(notice)} className="cursor-pointer">
-                  <Badge variant={notice.active ? 'emerald' : 'slate'} icon={notice.active ? CheckCircle : XCircle}>
-                    {notice.active ? 'Live' : 'Archived'}
+              render: (notice) => {
+                const isScheduled = notice.active && (notice.date || '').slice(0, 10) > getTodayDate();
+                if (!notice.active) {
+                  return (
+                    <Badge variant="slate" icon={Archive}>
+                      Archived
+                    </Badge>
+                  );
+                }
+                if (isScheduled) {
+                  return (
+                    <Badge variant="amber" icon={Clock}>
+                      Scheduled
+                    </Badge>
+                  );
+                }
+                return (
+                  <Badge variant="emerald" icon={CheckCircle}>
+                    Live
                   </Badge>
-                </button>
-              ),
+                );
+              },
             },
             {
               key: 'actions',
@@ -201,8 +246,17 @@ export default function NoticesManagementPage() {
               className: 'text-right',
               render: (notice) => (
                 <div className="inline-flex items-center gap-1">
-                  <Button variant="outline" size="xs" icon={Edit2} onClick={() => handleOpenEdit(notice)} />
-                  <Button variant="outline" size="xs" icon={Trash2} className="hover:bg-rose-50 text-slate-400 hover:text-rose-600" onClick={() => setDeleteId(notice.id)} />
+                  {notice.active && (
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      icon={Archive}
+                      title="Move to Archive"
+                      onClick={() => toggleActive(notice)}
+                    />
+                  )}
+                  <Button variant="outline" size="xs" icon={Edit2} title="Edit" onClick={() => handleOpenEdit(notice)} />
+                  <Button variant="outline" size="xs" icon={Trash2} title="Delete" className="hover:bg-rose-50 dark:hover:bg-red-500/15 text-slate-400 hover:text-rose-600 dark:hover:text-red-400" onClick={() => setDeleteId(notice.id)} />
                 </div>
               ),
             },
@@ -225,24 +279,29 @@ export default function NoticesManagementPage() {
 
         {/* Add/Edit Modal */}
         {isModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in">
-            <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto my-auto rounded-md bg-white border border-[#E2E8F0] p-5 shadow-xl space-y-4 animate-in zoom-in-95 font-sans">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 dark:bg-black/75 backdrop-blur-xs animate-in fade-in">
+            <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto my-auto rounded-lg bg-white dark:bg-[#0B0D13] border border-slate-200 dark:border-[#1B202C] p-5 shadow-xl space-y-4 animate-in zoom-in-95 font-sans">
               <Card.Header>
                 <Card.Title>{editingItem ? 'Edit Notice' : 'Create New Notice'}</Card.Title>
-                <button onClick={() => setIsModalOpen(false)} className="p-1 text-slate-400 hover:text-slate-800 rounded-md hover:bg-slate-100">
+                <button onClick={() => setIsModalOpen(false)} className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800">
                   <X className="w-4 h-4" />
                 </button>
               </Card.Header>
 
               <form onSubmit={handleSave} className="space-y-3">
+                {formError && (
+                  <div className="p-2.5 rounded-md bg-rose-50 dark:bg-red-500/15 border border-rose-200 dark:border-red-500/35 text-rose-700 dark:text-red-300 text-xs font-medium">
+                    {formError}
+                  </div>
+                )}
                 <Input label="Notice Headline" required value={formData.title} onChange={(e) => setFormData({ ...formData, title: e.target.value })} placeholder="e.g. Call for Seed Cohort 2026 Applications Open" />
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <div className="flex items-center justify-between mb-1">
-                      <label className="block text-slate-700 font-semibold text-xs">Category / Tag</label>
+                      <label className="block text-slate-700 dark:text-slate-300 font-semibold text-xs">Category / Tag</label>
                       {isSuperAdmin && (
-                        <button type="button" onClick={() => setShowAddCat((p) => !p)} className="text-[10px] text-[#1E40AF] hover:underline font-semibold">
+                        <button type="button" onClick={() => setShowAddCat((p) => !p)} className="text-[10px] text-[#1E40AF] dark:text-blue-400 hover:underline font-semibold">
                           + Add Category
                         </button>
                       )}
@@ -262,7 +321,7 @@ export default function NoticesManagementPage() {
                     value={formData.priority}
                     onChange={(e) => setFormData({ ...formData, priority: e.target.value })}
                     options={[
-                      { label: 'High (Marquee Alert)', value: 'High' },
+                      { label: 'High', value: 'High' },
                       { label: 'Medium', value: 'Medium' },
                       { label: 'Low', value: 'Low' },
                     ]}
@@ -270,22 +329,50 @@ export default function NoticesManagementPage() {
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
-                  <Input label="Publication Date" type="date" value={formData.date} onChange={(e) => setFormData({ ...formData, date: e.target.value })} />
+                  <Input
+                    label="Publication Date"
+                    type="date"
+                    required
+                    value={formData.date}
+                    onChange={(e) => setFormData({ ...formData, date: e.target.value })}
+                  />
                   <Input label="Action Link (Optional)" value={formData.link} onChange={(e) => setFormData({ ...formData, link: e.target.value })} placeholder="https://..." />
                 </div>
 
-                <RichTextEditor label="Description / Brief (Rich Text)" rows={3} value={formData.description} onChange={(e) => setFormData({ ...formData, description: e.target.value })} placeholder="Provide details about registration, bold/italic..." />
+                <RichTextEditor simple label="Description" rows={3} value={formData.description} onChange={(e) => setFormData({ ...formData, description: e.target.value })} placeholder="Write notice description..." />
 
-                <div className="flex items-center gap-2 pt-1 text-xs">
-                  <input type="checkbox" id="activeToggle" checked={formData.active} onChange={(e) => setFormData({ ...formData, active: e.target.checked })} className="w-4 h-4 rounded border-slate-300 text-[#1E40AF] cursor-pointer" />
-                  <label htmlFor="activeToggle" className="text-slate-700 font-medium cursor-pointer">
-                    Publish immediately as active live notice
-                  </label>
-                </div>
-
-                <div className="flex justify-end gap-2 pt-3 border-t border-[#E2E8F0]">
-                  <Button variant="outline" onClick={() => setIsModalOpen(false)}>Cancel</Button>
-                  <Button type="submit" variant="primary" icon={Save}>Save Notice</Button>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-[#1B202C]">
+                  {editingItem ? (
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant={formData.active ? 'outline' : 'emerald'}
+                        onClick={async () => {
+                          await toggleActive(editingItem);
+                          setIsModalOpen(false);
+                        }}
+                      >
+                        {formData.active ? 'Archive' : 'Unarchive'}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="danger"
+                        onClick={() => {
+                          const idToDelete = editingItem.id;
+                          setIsModalOpen(false);
+                          setDeleteId(idToDelete);
+                        }}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  ) : (
+                    <div />
+                  )}
+                  <div className="flex items-center gap-2">
+                    <Button variant="outline" onClick={() => setIsModalOpen(false)}>Cancel</Button>
+                    <Button type="submit" variant="primary">Save</Button>
+                  </div>
                 </div>
               </form>
             </div>

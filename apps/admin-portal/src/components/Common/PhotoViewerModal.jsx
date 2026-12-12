@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   ChevronLeft,
@@ -152,7 +153,7 @@ export default function PhotoViewerModal({
     }
   };
 
-  return (
+  const modalContent = (
     <div
       onClick={onClose}
       onMouseMove={handleMouseMove}
@@ -281,4 +282,7 @@ export default function PhotoViewerModal({
       </div>
     </div>
   );
+
+  if (typeof document === 'undefined') return null;
+  return createPortal(modalContent, document.body);
 }

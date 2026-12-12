@@ -92,18 +92,43 @@ export function resolveActionAndCategory(
   // 2. Users
   if (urlPath.startsWith("/api/users") || urlPath.startsWith("/api/admin/users")) {
     if (urlPath.includes("/me")) return { category: "Users", action: "Updated personal profile" };
-    if (method === "POST") return { category: "Users", action: `Registered user: "${safeStr(body.name || body.email, "Team Member")}"` };
-    if (method === "DELETE") return { category: "Users", action: "Removed user or revoked session" };
-    return { category: "Users", action: "Updated user details or role assignments" };
+    if (urlPath.includes("/ban")) {
+      return {
+        category: "Users",
+        action: method === "DELETE" ? "Unsuspended user account" : "Suspended user account",
+      };
+    }
+    if (method === "POST") return { category: "Users", action: `Created user ${safeStr(body.name || body.email, "member")}` };
+    if (method === "DELETE") return { category: "Users", action: "Deleted user account" };
+    return { category: "Users", action: "Updated user details" };
+  }
+
+  // 3. Teams & Member Requests
+  if (urlPath.startsWith("/api/teams")) {
+    if (urlPath.includes("/member-requests/") && urlPath.includes("/approve")) {
+      return { category: "Teams", action: "Approved team member request" };
+    }
+    if (urlPath.includes("/member-requests/") && urlPath.includes("/reject")) {
+      return { category: "Teams", action: "Rejected team member request" };
+    }
+    if (urlPath.includes("/members/new")) {
+      return { category: "Users", action: `Added user ${safeStr(body.name || body.email, "member")} to team` };
+    }
+    if (urlPath.includes("/members")) {
+      return {
+        category: "Teams",
+        action: method === "DELETE" ? "Removed member from team" : `${verb} team member`,
+      };
+    }
+    return { category: "Teams", action: `${verb} team ${safeStr(body.name)}`.trim() };
   }
 
   // 4. Roles
   if (urlPath.startsWith("/api/roles")) {
     if (urlPath.includes("/permissions")) {
-      const count = Array.isArray(body.permissions) ? `${body.permissions.length} permissions assigned` : "Updated";
-      return { category: "Roles", action: `Updated role permissions (${count})` };
+      return { category: "Roles", action: "Updated role permissions" };
     }
-    return { category: "Roles", action: `${verb} system role ${safeStr(body.name)}`.trim() };
+    return { category: "Roles", action: `${verb} role ${safeStr(body.name)}`.trim() };
   }
 
   // 5. CMS Content
@@ -111,20 +136,21 @@ export function resolveActionAndCategory(
     const section = urlPath.split("/")[3] || "content";
     const category = CMS_CATEGORIES[section.toLowerCase()] || "CMS";
     const label = safeStr(body.title || body.name || body.caption || body.question);
-    return { category, action: `${verb} ${section} entry${label ? ` "${label}"` : ""}` };
+    return { category, action: `${verb} ${section}${label ? `: ${label}` : ""}` };
   }
 
   // 6. Settings & Media
   if (urlPath.startsWith("/api/settings"))
-    return { category: "Settings", action: `Updated settings: ${safeStr(body.key, "Configuration").replace(/_/g, " ")}` };
+    return { category: "Settings", action: `Updated ${safeStr(body.key, "system").replace(/_/g, " ")} settings` };
   if (urlPath.startsWith("/api/upload"))
-    return { category: "Media", action: "Uploaded media asset" };
+    return { category: "Media", action: method === "DELETE" ? "Deleted media" : "Uploaded media" };
 
   // 7. Fallback
   const segment = urlPath.replace(/^\/api\/?/, "").split("/")[0] || "General";
+  const category = segment.charAt(0).toUpperCase() + segment.slice(1);
   return {
-    category: segment.charAt(0).toUpperCase() + segment.slice(1),
-    action: `${verb} resource at ${safeStr(urlPath)}`,
+    category,
+    action: `${verb} ${segment.replace(/-/g, " ")}`,
   };
 }
 

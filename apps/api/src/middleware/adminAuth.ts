@@ -2,7 +2,7 @@ import type { FastifyRequest, FastifyReply } from "fastify";
 import { roleService } from "../rbac";
 
 /**
- * Middleware that requires the authenticated user to have an ADMIN role.
+ * Middleware that requires the authenticated user to be a Super Admin.
  * Must be used AFTER requireAuth (which sets request.user).
  */
 export async function requireAdmin(request: FastifyRequest, reply: FastifyReply) {
@@ -15,12 +15,12 @@ export async function requireAdmin(request: FastifyRequest, reply: FastifyReply)
   // Use the centralized RBAC service
   const roles = await roleService.getUserRoles(user.id);
 
-  const isAdmin = roles.some((role) => {
+  const isSuperAdmin = roles.some((role) => {
     const norm = (role.name || "").toUpperCase().replace(/\s+/g, "_");
-    return ["ADMIN", "SUPER_ADMIN", "EVENT_ADMIN"].includes(norm);
+    return norm === "SUPER_ADMIN";
   });
 
-  if (!isAdmin) {
-    return reply.status(403).send({ error: "Forbidden: Admin access required" });
+  if (!isSuperAdmin) {
+    return reply.status(403).send({ error: "Forbidden: Super Admin access required" });
   }
 }
