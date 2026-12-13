@@ -27,7 +27,4 @@ export const CmsPermissions = {
 
   QUERIES_MANAGE: definePermission("cms_queries", "manage", "any"),
   QUERIES_READ: definePermission("cms_queries", "read", "any"),
-
-  TEAM_MANAGE: definePermission("cms_team", "manage", "any"),
-  TEAM_READ: definePermission("cms_team", "read", "any"),
 } as const;

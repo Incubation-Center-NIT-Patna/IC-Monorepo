@@ -14,7 +14,6 @@ const CMS_UPLOAD_RESOURCES = [
   "cms_talks",
   "cms_faqs",
   "cms_queries",
-  "cms_team",
 ];
 
 export const uploadRoutes: FastifyPluginAsync = async (app) => {

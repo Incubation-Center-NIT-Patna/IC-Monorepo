@@ -238,6 +238,7 @@ model Team {
   memberPermissions    TeamMemberPermission[]
   delegations          PermissionDelegation[]
   memberRequests       TeamMemberRequest[]
+  activityLogs         SystemActivityLog[]
   @@index([type])
   @@index([order, name])
 }
@@ -289,19 +290,27 @@ model TeamRole {
   @@index([roleId])
 }
 
+enum TeamPosition {
+  LEAD
+  CO_LEAD
+  MEMBER
+}
+
 model TeamMember {
-  teamId   String
-  userId   String @unique
-  position String @default("Member")
-  order    Int    @default(0)
-  team     Team   @relation(fields: [teamId], references: [id], onDelete: Cascade)
-  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  teamId       String
+  userId       String
+  position     String       @default("Member")
+  positionRole TeamPosition @default(MEMBER)
+  order        Int          @default(0)
+  team         Team         @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   memberPermissions TeamMemberPermission[]
 
   @@id([teamId, userId])
   @@index([userId])
   @@index([teamId, order])
+  @@index([teamId, positionRole])
 }
 
 // Per-member CRUD permission assignment within a team
@@ -354,6 +363,7 @@ model PermissionDelegation {
   toUser   User @relation("DelegatedTo", fields: [toUserId], references: [id], onDelete: Cascade)
 
   @@index([teamId, toUserId])
+  @@index([teamId, toUserId, resource, revokedAt, expiresAt])
   @@index([fromUserId])
   @@index([toUserId])
 }
@@ -378,11 +388,14 @@ model Candidate {
   updatedAt       DateTime      @default(now()) @updatedAt
 
   // Link to converted system User
-  linkedUserId    String?       @unique
-  linkedUser      User?         @relation("CandidateLinkedUser", fields: [linkedUserId], references: [id], onDelete: SetNull)
-  userCreatedById String?
-  userCreatedBy   User?         @relation("CandidateCreatedBy", fields: [userCreatedById], references: [id], onDelete: SetNull)
-  userCreatedAt   DateTime?
+  linkedUserId        String?       @unique
+  linkedUser          User?         @relation("CandidateLinkedUser", fields: [linkedUserId], references: [id], onDelete: SetNull)
+  userCreatedById     String?
+  userCreatedBy       User?         @relation("CandidateCreatedBy", fields: [userCreatedById], references: [id], onDelete: SetNull)
+  userCreatedAt       DateTime?
+  claimTokenHash      String?       @unique
+  claimTokenExpiresAt DateTime?
+  emailVerifiedAt     DateTime?
 
   applications    Application[]
 
@@ -1067,22 +1080,31 @@ model CmsCategory {
 // ==========================================
 
 model SystemActivityLog {
-  id        String   @id @default(cuid())
-  userId    String?
-  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
-  userName  String
-  userRole  String
-  action    String
-  category  String
-  type      String   @default("user-action")
-  status    String   @default("Completed")
-  details   Json?
-  timestamp DateTime @default(now())
+  id           String   @id @default(cuid())
+  userId       String?
+  user         User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  teamId       String?
+  team         Team?    @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  userName     String
+  userRole     String
+  resource     String?
+  action       String
+  targetEntity String?
+  targetId     String?
+  category     String
+  type         String   @default("user-action")
+  status       String   @default("Completed")
+  details      Json?
+  timestamp    DateTime @default(now())
 
   @@index([userId])
+  @@index([teamId])
   @@index([category])
   @@index([timestamp])
   @@index([userId, timestamp])
+  @@index([teamId, timestamp])
+  @@index([teamId, userId, timestamp])
+  @@index([resource, timestamp])
   @@index([category, timestamp])
 }
 

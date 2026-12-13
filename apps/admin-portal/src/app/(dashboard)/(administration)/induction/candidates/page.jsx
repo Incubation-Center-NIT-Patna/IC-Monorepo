@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { PERMISSIONS } from '@/constants/rbac';
+import { useAuth } from '@/context/AuthContext';
 import { CandidateService } from '@/services/incubation/candidateService';
 import ProtectedRoute from '@/components/auth/ProtectedRoute';
 import CardWrapper from '@/components/Common/CardWrapper';
@@ -27,6 +28,7 @@ import {
 import apiClient from '@/lib/api';
 
 export default function InductionPortalOverviewPage() {
+  const { isSuperAdmin } = useAuth();
   const [candidates, setCandidates] = useState([]);
   const [stats, setStats] = useState({
     total: 0,
@@ -196,7 +198,7 @@ export default function InductionPortalOverviewPage() {
                   <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
                   <span>User Created</span>
                 </span>
-              ) : (
+              ) : isSuperAdmin ? (
                 <button
                   type="button"
                   onClick={() => handleCreateUser(cand)}
@@ -213,7 +215,7 @@ export default function InductionPortalOverviewPage() {
                     Create User
                   </span>
                 </button>
-              )
+              ) : null
             )}
             <Link
               href={`/induction/evaluation?candidateId=${cand.id}`}

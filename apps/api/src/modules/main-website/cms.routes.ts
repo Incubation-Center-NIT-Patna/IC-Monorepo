@@ -56,7 +56,7 @@ export const cmsRoutes: FastifyPluginAsync = async (app) => {
     async (request, reply) => {
       const user = (request as any).user;
       const auth = await permissionService.getAuthorizationContext(user.id);
-      if (!auth.isSuperAdmin && auth.permissions.length === 0) {
+      if (!auth.isSuperAdmin) {
         const cmsResources = [
           "cms_gallery",
           "cms_notices",
@@ -65,13 +65,24 @@ export const cmsRoutes: FastifyPluginAsync = async (app) => {
           "cms_talks",
           "cms_faqs",
           "cms_queries",
-          "cms_team",
         ];
-        const teamChecks = await Promise.all(
-          cmsResources.map((res) => hasAnyTeamPermission(user.id, res, "view")),
-        );
-        if (!teamChecks.some(Boolean)) {
-          return reply.status(403).send({ error: "Forbidden: Insufficient permissions" });
+        const permKeys = new Set(auth.permissions.map((p) => p.key));
+        const hasGlobalCmsRead =
+          permKeys.has("cms:read:any") ||
+          permKeys.has("cms:manage:any") ||
+          cmsResources.some(
+            (res) =>
+              permKeys.has(`${res}:read:any`) ||
+              permKeys.has(`${res}:manage:any`) ||
+              permKeys.has(`manage:${res.replace(/^cms_/, "")}`),
+          );
+        if (!hasGlobalCmsRead) {
+          const teamChecks = await Promise.all(
+            cmsResources.map((res) => hasAnyTeamPermission(user.id, res, "view")),
+          );
+          if (!teamChecks.some(Boolean)) {
+            return reply.status(403).send({ error: "Forbidden: Insufficient permissions" });
+          }
         }
       }
       const stats = await cmsService.getStats();

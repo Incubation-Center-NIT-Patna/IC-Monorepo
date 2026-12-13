@@ -45,8 +45,18 @@ export class InductionService {
   /**
    * Get induction dashboard summary statistics
    */
-  async getStatistics(teamId?: string) {
-    const where: Prisma.ApplicationWhereInput = teamId ? { teamId } : {};
+  async getStatistics(teamId?: string, allowedTeamIds?: string[] | null) {
+    const where: Prisma.ApplicationWhereInput = teamId
+      ? { teamId }
+      : allowedTeamIds
+        ? { teamId: { in: allowedTeamIds } }
+        : {};
+
+    const interviewWhere: Prisma.InterviewWhereInput = teamId
+      ? { round: { teamId } }
+      : allowedTeamIds
+        ? { round: { teamId: { in: allowedTeamIds } } }
+        : {};
 
     const [total, pending, shortlisted, accepted, rejected, totalInterviews] =
       await Promise.all([
@@ -62,7 +72,7 @@ export class InductionService {
           where: { ...where, currentStatus: "REJECTED" },
         }),
         prisma.interview.count({
-          where: teamId ? { round: { teamId } } : {},
+          where: interviewWhere,
         }),
       ]);
 
@@ -88,6 +98,7 @@ export class InductionService {
     limit: number;
     search?: string;
     teamId?: string;
+    allowedTeamIds?: string[] | null;
     status?: "PENDING" | "SHORTLISTED" | "ACCEPTED" | "REJECTED";
     sortBy?: "createdAt" | "name" | "priority";
     sortOrder?: "asc" | "desc";
@@ -97,6 +108,7 @@ export class InductionService {
       limit,
       search,
       teamId,
+      allowedTeamIds,
       status,
       sortBy = "createdAt",
       sortOrder = "desc",
@@ -107,6 +119,8 @@ export class InductionService {
 
     if (teamId) {
       where.teamId = teamId;
+    } else if (allowedTeamIds) {
+      where.teamId = { in: allowedTeamIds };
     }
 
     if (status) {
@@ -417,41 +431,37 @@ export class InductionService {
       throw new Error("Candidate has no valid email address.");
     }
 
+    const claimToken = crypto.randomUUID() + "-" + crypto.randomUUID();
+    const claimTokenHash = await (async () => {
+      const data = new TextEncoder().encode(claimToken);
+      const digest = await crypto.subtle.digest("SHA-256", data);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    })();
+    const claimTokenExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
     return await prisma.$transaction(async (tx) => {
       // Check if user with this email already exists inside the transaction
       let targetUser = await tx.user.findFirst({
         where: { email: { equals: candidateEmail, mode: "insensitive" } },
       });
 
-      if (targetUser && app.teamId) {
-        const otherMembership = await tx.teamMember.findFirst({
-          where: { userId: targetUser.id, teamId: { not: app.teamId } },
-          include: { team: { select: { name: true } } },
-        });
-        if (otherMembership) {
-          const err: any = new Error(
-            `User "${targetUser.email}" is already a member of team "${otherMembership.team.name}". Remove or transfer them explicitly before linking to this team.`,
-          );
-          err.statusCode = 409;
-          throw err;
-        }
-      }
-
       if (!targetUser) {
-        // Create the new User
+        // Create the new User with emailVerified: false until candidate proves ownership
         targetUser = await tx.user.create({
           data: {
             id: crypto.randomUUID(),
             name: candidateName,
             email: candidateEmail,
             phoneNumber: candidatePhone || null,
-            emailVerified: true,
+            emailVerified: false,
             department: candidateBranch || null,
             creationSource: "induction",
           },
         });
 
-        // Assign default "Member" role
+        // Assign default "Member" role only
         const memberRole = await tx.role.findUnique({
           where: { name: "Member" },
         });
@@ -465,7 +475,6 @@ export class InductionService {
           });
         }
       } else {
-        // Update creationSource if not set
         await tx.user.update({
           where: { id: targetUser.id },
           data: {
@@ -482,6 +491,8 @@ export class InductionService {
             linkedUserId: targetUser.id,
             userCreatedById: actor.id,
             userCreatedAt: new Date(),
+            claimTokenHash,
+            claimTokenExpiresAt,
           },
         });
         if (linkResult.count === 0) {
@@ -501,15 +512,6 @@ export class InductionService {
         });
       }
 
-      // Link User to Team (e.g. Technical Team, Media Team)
-      if (app.teamId) {
-        await tx.teamMember.upsert({
-          where: { teamId_userId: { teamId: app.teamId, userId: targetUser.id } },
-          create: { teamId: app.teamId, userId: targetUser.id },
-          update: {},
-        });
-      }
-
       await this.recordActivity(
         {
           actorId: actor.id,
@@ -522,7 +524,11 @@ export class InductionService {
         tx,
       );
 
-      return targetUser;
+      return {
+        user: targetUser,
+        claimRequired: !targetUser.emailVerified,
+        claimToken: !targetUser.emailVerified ? claimToken : undefined,
+      };
     });
   }
 

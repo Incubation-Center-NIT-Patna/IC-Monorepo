@@ -113,7 +113,8 @@ export class PrismaPermissionRepository implements PermissionRepository {
 
     // 1. Direct User Roles
     for (const userRole of userRoles) {
-      if (userRole.role.name === "Super Admin") {
+      const normRole = userRole.role.name.trim().toLowerCase();
+      if (normRole === "super admin" || normRole === "super_admin") {
         isSuperAdmin = true;
       }
 
@@ -138,7 +139,8 @@ export class PrismaPermissionRepository implements PermissionRepository {
 
       // Roles assigned to the whole team
       for (const tr of tm.team.roles) {
-        if (tr.role.name === "Super Admin") {
+        const normTeamRole = tr.role.name.trim().toLowerCase();
+        if (normTeamRole === "super admin" || normTeamRole === "super_admin") {
           isSuperAdmin = true;
         }
         for (const rp of tr.role.permissions) {
@@ -176,6 +178,7 @@ export class PrismaPermissionRepository implements PermissionRepository {
     }
 
     return {
+      userId,
       permissions: [...permissionMap.values()],
       isSuperAdmin,
     };

@@ -161,6 +161,7 @@ export function resolveActionAndCategory(
 export async function resolveUserRole(
   userId: string,
   db: Prisma.TransactionClient | typeof prisma = prisma,
+  teamId?: string | null,
 ): Promise<string> {
   const [userRoles, teamMembership] = await Promise.all([
     db.userRole.findMany({
@@ -168,7 +169,7 @@ export async function resolveUserRole(
       select: { role: { select: { name: true } } },
     }),
     db.teamMember.findFirst({
-      where: { userId },
+      where: teamId ? { userId, teamId } : { userId },
       select: { position: true },
     }),
   ]);
@@ -176,9 +177,6 @@ export async function resolveUserRole(
   const roleNames = userRoles.map((ur) => ur.role.name);
   if (roleNames.some((name) => name.toLowerCase() === "super admin" || name.toLowerCase() === "super_admin")) {
     return "Super Admin";
-  }
-  if (roleNames.some((name) => name.toLowerCase() === "developer")) {
-    return "Developer";
   }
   if (teamMembership?.position) {
     return teamMembership.position;
@@ -191,6 +189,10 @@ export interface ActivityLogEntry {
   category: string;
   type?: string;
   status?: string;
+  teamId?: string | null;
+  resource?: string | null;
+  targetEntity?: string | null;
+  targetId?: string | null;
   details?: unknown;
   tx?: Prisma.TransactionClient;
 }
@@ -202,17 +204,41 @@ export async function logActivity(request: FastifyRequest, entry: ActivityLogEnt
   const userId: string | null = actor?.id ?? null;
   const db = entry.tx ?? prisma;
 
+  const detailsObj =
+    entry.details && typeof entry.details === "object" ? (entry.details as Record<string, any>) : null;
+  const rawTeamId =
+    entry.teamId ??
+    (typeof detailsObj?.teamId === "string" ? detailsObj.teamId : null) ??
+    (typeof (request.params as any)?.teamId === "string" ? (request.params as any).teamId : null);
+  const teamId = rawTeamId && rawTeamId.trim() ? rawTeamId.trim() : null;
+  const resource =
+    entry.resource ?? (typeof detailsObj?.resource === "string" ? detailsObj.resource : null);
+  const targetEntity =
+    entry.targetEntity ??
+    (typeof detailsObj?.targetEntity === "string" ? detailsObj.targetEntity : null);
+  const targetId =
+    entry.targetId ??
+    (typeof detailsObj?.targetId === "string"
+      ? detailsObj.targetId
+      : typeof detailsObj?.targetUserId === "string"
+        ? detailsObj.targetUserId
+        : null);
+
   const userName = userId
     ? safeStr(actor?.name || actor?.email, "Administrator")
     : "Public visitor";
-  const userRole = userId ? await resolveUserRole(userId, db) : "Public";
+  const userRole = userId ? await resolveUserRole(userId, db, teamId) : "Public";
 
   await db.systemActivityLog.create({
     data: {
       userId,
+      teamId,
       userName,
       userRole: safeStr(userRole, "Member"),
+      resource,
       action: entry.action,
+      targetEntity,
+      targetId,
       category: entry.category,
       type: entry.type ?? "user-action",
       status: entry.status ?? "Completed",
@@ -235,33 +261,22 @@ export function registerActivityLogger(app: FastifyInstance) {
 
     try {
       const reqUser = (request as any).user;
-      let userId: string | null = reqUser?.id ?? null;
+      const userId: string | null = reqUser?.id ?? null;
       let userName: string = reqUser?.name || reqUser?.email || "Administrator";
-
-      if (!userId && typeof request.headers.cookie === "string") {
-        const match = request.headers.cookie.match(/(?:__Secure-)?better-auth\.session_token=([^;]+)/);
-        const token = match?.[1] ? decodeURIComponent(match[1]).split(".")[0] : null;
-
-        if (token) {
-          const session = await prisma.session.findUnique({
-            where: { token },
-            select: { user: { select: { id: true, name: true, email: true } } },
-          });
-
-          if (session?.user) {
-            userId = session.user.id;
-            userName = session.user.name || session.user.email || "Administrator";
-          }
-        }
-      }
 
       if (!userId) {
         userName = "Public visitor";
       }
 
-      const userRole = userId ? await resolveUserRole(userId) : "Public";
-
       const body = (request.body as Record<string, any>) || {};
+      const params = (request.params as Record<string, any>) || {};
+      const rawTeamId =
+        typeof params.teamId === "string"
+          ? params.teamId
+          : typeof body.teamId === "string"
+            ? body.teamId
+            : null;
+      const userRole = userId ? await resolveUserRole(userId, prisma, rawTeamId) : "Public";
       const { action, category } = resolveActionAndCategory(method, urlPath, body);
 
       const details: Prisma.InputJsonObject = {
@@ -276,6 +291,7 @@ export function registerActivityLogger(app: FastifyInstance) {
       await prisma.systemActivityLog.create({
         data: {
           userId,
+          teamId: rawTeamId,
           userName: safeStr(userName, userId ? "Administrator" : "Public visitor"),
           userRole: safeStr(userRole, "Public"),
           action,

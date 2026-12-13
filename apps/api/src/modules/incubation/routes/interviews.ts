@@ -1,9 +1,11 @@
 import type { FastifyPluginAsync } from "fastify";
 import { InductionPermissions } from "@repo/rbac";
+import { prisma } from "@repo/database";
 import { requireAuth } from "../../../middleware/auth";
 import { authorize } from "../../../middleware/rbac";
+import { getTeamIdsWithPermission } from "../../../middleware/team-rbac";
 import { inductionService } from "../induction.service";
-import { permissionService } from "../../../rbac";
+import { getRequestAuthContext } from "../../../rbac";
 import {
   assignInterviewerSchema,
   submitEvaluationSchema,
@@ -33,14 +35,18 @@ export const interviewRoutes: FastifyPluginAsync = async (app) => {
         interviewerId?: string;
       };
 
-      const authCtx = await permissionService.getAuthorizationContext(user.id);
+      const authCtx = await getRequestAuthContext(request, user.id);
       const isGlobal =
         authCtx.isSuperAdmin ||
         authCtx.permissions.some(
-          (p) => p.key === InductionPermissions.EVALUATION_READ_ANY.key,
+          (p: { key: string }) => p.key === InductionPermissions.EVALUATION_READ_ANY.key,
         );
 
-      const filterInterviewerId = isGlobal ? interviewerId : user.id;
+      const teamIds = isGlobal
+        ? null
+        : await getTeamIdsWithPermission(user.id, "induction", "view");
+
+      const filterInterviewerId = isGlobal || (teamIds && teamIds.length > 0) ? interviewerId : user.id;
 
       const interviews = await inductionService.listInterviews({
         applicationId,
@@ -48,7 +54,14 @@ export const interviewRoutes: FastifyPluginAsync = async (app) => {
         interviewerId: filterInterviewerId,
       });
 
-      return reply.send({ interviews });
+      const scoped =
+        teamIds === null || teamIds.length === 0
+          ? interviews
+          : interviews.filter((intv: any) =>
+              teamIds.includes(intv.round?.teamId || intv.application?.teamId),
+            );
+
+      return reply.send({ interviews: scoped });
     },
   );
 
@@ -67,6 +80,29 @@ export const interviewRoutes: FastifyPluginAsync = async (app) => {
       }
 
       const user = (request as any).user;
+      const authCtx = await getRequestAuthContext(request, user.id);
+      const isGlobalAssign =
+        authCtx.isSuperAdmin ||
+        authCtx.permissions.some(
+          (p: { key: string }) => p.key === InductionPermissions.INTERVIEWER_ASSIGN.key,
+        );
+
+      if (!isGlobalAssign) {
+        const teamIds = await getTeamIdsWithPermission(user.id, "induction", "update");
+        const appRecord = await prisma.application.findUnique({
+          where: { id: parsed.data.applicationId },
+          select: { teamId: true },
+        });
+        if (!appRecord) {
+          return reply.status(404).send({ error: "Application not found" });
+        }
+        if (!teamIds || !teamIds.includes(appRecord.teamId)) {
+          return reply.status(403).send({
+            error: "Forbidden: You cannot assign interviews for another team's application.",
+          });
+        }
+      }
+
       try {
         const interview = await inductionService.assignInterviewer(
           parsed.data,
@@ -101,18 +137,23 @@ export const interviewRoutes: FastifyPluginAsync = async (app) => {
         return reply.status(404).send({ error: "Interview not found" });
       }
 
-      // Check IDOR if scoped to own
-      const authCtx = await permissionService.getAuthorizationContext(user.id);
+      // Check IDOR if scoped to own or team-delegated
+      const authCtx = await getRequestAuthContext(request, user.id);
       const isGlobal =
         authCtx.isSuperAdmin ||
         authCtx.permissions.some(
-          (p) => p.key === InductionPermissions.EVALUATION_READ_ANY.key,
+          (p: { key: string }) => p.key === InductionPermissions.EVALUATION_READ_ANY.key,
         );
 
-      if (!isGlobal && interview.InterviewerId !== user.id) {
-        return reply
-          .status(403)
-          .send({ error: "Forbidden: You are not assigned to this interview" });
+      if (!isGlobal) {
+        const teamIds = await getTeamIdsWithPermission(user.id, "induction", "view");
+        const interviewTeamId = (interview as any).round?.teamId || (interview as any).application?.teamId;
+        const hasTeamScope = teamIds && interviewTeamId && teamIds.includes(interviewTeamId);
+        if (!hasTeamScope && interview.InterviewerId !== user.id) {
+          return reply
+            .status(403)
+            .send({ error: "Forbidden: You are not assigned to this interview" });
+        }
       }
 
       return reply.send({ interview });
@@ -148,20 +189,25 @@ export const interviewRoutes: FastifyPluginAsync = async (app) => {
         return reply.status(404).send({ error: "Interview not found" });
       }
 
-      // IDOR guard: check ownership if not super admin / admin
-      const authCtx = await permissionService.getAuthorizationContext(user.id);
+      // IDOR guard: check global, team-delegated, or interviewer ownership
+      const authCtx = await getRequestAuthContext(request, user.id);
       const isGlobal =
         authCtx.isSuperAdmin ||
         authCtx.permissions.some(
-          (p) =>
+          (p: { key: string }) =>
             p.key === InductionPermissions.EVALUATION_CREATE_ANY.key ||
             p.key === InductionPermissions.EVALUATION_UPDATE_ANY.key,
         );
 
-      if (!isGlobal && interview.InterviewerId !== user.id) {
-        return reply.status(403).send({
-          error: "Forbidden: You can only evaluate candidates assigned to you",
-        });
+      if (!isGlobal) {
+        const teamIds = await getTeamIdsWithPermission(user.id, "induction", "update");
+        const interviewTeamId = (interview as any).round?.teamId || (interview as any).application?.teamId;
+        const hasTeamScope = teamIds && interviewTeamId && teamIds.includes(interviewTeamId);
+        if (!hasTeamScope && interview.InterviewerId !== user.id) {
+          return reply.status(403).send({
+            error: "Forbidden: You can only evaluate candidates assigned to you",
+          });
+        }
       }
 
       try {

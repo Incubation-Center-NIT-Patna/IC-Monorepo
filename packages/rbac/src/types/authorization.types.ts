@@ -15,6 +15,8 @@ export interface PermissionResult {
 }
 
 export interface AuthorizationContext {
+  userId?: string;
+
   permissions: PermissionDefinition[];
 
   isSuperAdmin: boolean;

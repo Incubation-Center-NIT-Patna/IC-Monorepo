@@ -12,18 +12,25 @@ export function buildApp() {
   const app = Fastify({
     logger: { level: env.NODE_ENV === "production" ? "info" : "debug" },
     trustProxy: true,
+    bodyLimit: 1024 * 1024, // 1 MB JSON/text body limit
   });
 
   app.register(fastifyCors, {
     origin: (origin, cb) => {
       if (!origin) return cb(null, true);
-      if (env.NODE_ENV !== "production") {
-        return cb(null, true);
-      }
       const allowed = Array.isArray(env.CORS_ORIGIN)
         ? env.CORS_ORIGIN
-        : String(env.CORS_ORIGIN || "").split(",").map((s: string) => s.trim());
-      cb(null, allowed.includes(origin));
+        : String(env.CORS_ORIGIN || "").split(",").map((s: string) => s.trim()).filter(Boolean);
+      if (allowed.includes(origin)) {
+        return cb(null, true);
+      }
+      if (
+        env.NODE_ENV !== "production" &&
+        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
+      ) {
+        return cb(null, true);
+      }
+      cb(null, false);
     },
     credentials: true,
     methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
@@ -69,21 +76,27 @@ export function buildApp() {
     reply.header("X-Frame-Options", "DENY");
     reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
     reply.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    reply.header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+    if (env.NODE_ENV === "production") {
+      reply.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
   });
 
   // Global Error Handler
   app.setErrorHandler((error: any, request, reply) => {
-    // Standard fastify-handled errors (e.g., validation, rate limit)
-    if (error?.statusCode) {
-      return reply.status(error.statusCode).send(error);
+    const statusCode = Number(error?.statusCode);
+    if (statusCode >= 400 && statusCode < 500) {
+      return reply.status(statusCode).send({
+        error: typeof error?.message === "string" && error.message ? error.message : "Bad Request",
+      });
     }
-    
+
     // Log unexpected exceptions
-    app.log.error(error);
-    
+    request.log.error(error);
+
     // Obfuscate stack trace and normalize JSON response
-    return reply.status(500).send({ 
-      error: "Internal Server Error" 
+    return reply.status(500).send({
+      error: "Internal Server Error",
     });
   });
 

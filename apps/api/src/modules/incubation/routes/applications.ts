@@ -1,13 +1,34 @@
-import type { FastifyPluginAsync } from "fastify";
-import { z } from "zod";
-import { InductionPermissions } from "@repo/rbac";
+import type { FastifyPluginAsync, FastifyRequest } from "fastify";
+import { InductionPermissions, type PermissionDefinition } from "@repo/rbac";
+import { prisma } from "@repo/database";
 import { requireAuth } from "../../../middleware/auth";
+import { requireAdmin } from "../../../middleware/adminAuth";
 import { authorize } from "../../../middleware/rbac";
+import { getTeamIdsWithPermission } from "../../../middleware/team-rbac";
+import { getRequestAuthContext, permissionService } from "../../../rbac";
 import { inductionService } from "../induction.service";
 import {
   paginationQuerySchema,
   updateApplicationStatusSchema,
 } from "./schemas";
+
+async function resolvePermittedInductionTeamIds(
+  request: FastifyRequest,
+  userId: string,
+  globalPermission: PermissionDefinition,
+  teamAction: string,
+): Promise<string[] | null> {
+  const authz = await getRequestAuthContext(request, userId);
+  if (authz.isSuperAdmin) return null;
+
+  const hasGlobal = await permissionService.hasPermission({
+    userId,
+    permission: globalPermission,
+  });
+  if (hasGlobal) return null;
+
+  return getTeamIdsWithPermission(userId, "induction", teamAction);
+}
 
 export const applicationRoutes: FastifyPluginAsync = async (app) => {
   app.addHook("preHandler", requireAuth);
@@ -21,8 +42,20 @@ export const applicationRoutes: FastifyPluginAsync = async (app) => {
       ],
     },
     async (request, reply) => {
+      const user = (request as any).user;
       const { teamId } = request.query as { teamId?: string };
-      const stats = await inductionService.getStatistics(teamId);
+      const allowedTeamIds = await resolvePermittedInductionTeamIds(
+        request,
+        user.id,
+        InductionPermissions.APPLICATION_READ_ANY,
+        "view",
+      );
+
+      if (allowedTeamIds !== null && teamId && !allowedTeamIds.includes(teamId)) {
+        return reply.status(403).send({ error: "Forbidden: You do not have induction access to this team." });
+      }
+
+      const stats = await inductionService.getStatistics(teamId, allowedTeamIds);
       return reply.send(stats);
     },
   );
@@ -36,12 +69,31 @@ export const applicationRoutes: FastifyPluginAsync = async (app) => {
       ],
     },
     async (request, reply) => {
+      const user = (request as any).user;
       const parsed = paginationQuerySchema.safeParse(request.query);
       if (!parsed.success) {
         return reply.status(400).send({ error: parsed.error.flatten() });
       }
 
-      const result = await inductionService.listApplications(parsed.data);
+      const allowedTeamIds = await resolvePermittedInductionTeamIds(
+        request,
+        user.id,
+        InductionPermissions.APPLICATION_READ_ANY,
+        "view",
+      );
+
+      if (
+        allowedTeamIds !== null &&
+        parsed.data.teamId &&
+        !allowedTeamIds.includes(parsed.data.teamId)
+      ) {
+        return reply.status(403).send({ error: "Forbidden: You do not have induction access to this team." });
+      }
+
+      const result = await inductionService.listApplications({
+        ...parsed.data,
+        allowedTeamIds,
+      });
       return reply.send(result);
     },
   );
@@ -55,11 +107,23 @@ export const applicationRoutes: FastifyPluginAsync = async (app) => {
       ],
     },
     async (request, reply) => {
+      const user = (request as any).user;
       const { id } = request.params as { id: string };
       const application = await inductionService.getApplicationById(id);
 
       if (!application) {
         return reply.status(404).send({ error: "Application not found" });
+      }
+
+      const allowedTeamIds = await resolvePermittedInductionTeamIds(
+        request,
+        user.id,
+        InductionPermissions.APPLICATION_READ_ANY,
+        "view",
+      );
+
+      if (allowedTeamIds !== null && !allowedTeamIds.includes(application.teamId)) {
+        return reply.status(403).send({ error: "Forbidden: Application belongs to another team." });
       }
 
       return reply.send({ application });
@@ -84,6 +148,26 @@ export const applicationRoutes: FastifyPluginAsync = async (app) => {
       }
 
       const user = (request as any).user;
+      const allowedTeamIds = await resolvePermittedInductionTeamIds(
+        request,
+        user.id,
+        InductionPermissions.APPLICATION_UPDATE_STATUS,
+        "approve",
+      );
+
+      if (allowedTeamIds !== null) {
+        const targetApp = await prisma.application.findUnique({
+          where: { id },
+          select: { teamId: true },
+        });
+        if (!targetApp) {
+          return reply.status(404).send({ error: "Application not found" });
+        }
+        if (!allowedTeamIds.includes(targetApp.teamId)) {
+          return reply.status(403).send({ error: "Forbidden: Application belongs to another team." });
+        }
+      }
+
       const updated = await inductionService.updateApplicationStatus(
         id,
         parsed.data.status,
@@ -100,26 +184,22 @@ export const applicationRoutes: FastifyPluginAsync = async (app) => {
   );
 
   // 5. POST /api/induction/applications/:id/create-user
-  // Candidate-to-User conversion: Manually initiated by authorized Admin
+  // Candidate-to-User conversion: Exclusively controlled by Super Admin
   app.post(
     "/applications/:id/create-user",
     {
-      preHandler: [
-        authorize({
-          permission: InductionPermissions.ACCOUNT_CREATE_ANY,
-        }),
-      ],
+      preHandler: [requireAdmin],
     },
     async (request, reply) => {
       const { id } = request.params as { id: string };
       const actor = (request as any).user;
 
       try {
-        const user = await inductionService.createUserFromCandidate(id, actor);
+        const result = await inductionService.createUserFromCandidate(id, actor);
         return reply.status(201).send({
           success: true,
-          message: "User account successfully created for candidate",
-          user,
+          message: "User account created for candidate (pending email ownership verification).",
+          ...result,
         });
       } catch (err: any) {
         const status = err?.statusCode === 409 ? 409 : 400;

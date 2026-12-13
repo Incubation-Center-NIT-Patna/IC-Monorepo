@@ -1,9 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
-import { TeamPermissions } from "@repo/rbac";
 import { requireAuth } from "../../middleware/auth";
 import { logActivity } from "../../middleware/activity-logger";
 import { requireAdmin } from "../../middleware/adminAuth";
-import { authorize } from "../../middleware/rbac";
 import { memberPermissionsRoutes } from "./member-permissions";
 import {
   addMembersSchema,
@@ -29,8 +27,8 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
   // Nested routes for per-member CRUD permissions
   app.register(memberPermissionsRoutes, { prefix: "/:teamId/member-permissions" });
 
-  // 0a. GET /api/teams/member-requests - Pending/reviewed member add/delete requests
-  app.get("/member-requests", async (request, reply) => {
+  // 0a. GET /api/teams/member-requests - Pending/reviewed member requests (Super Admin only)
+  app.get("/member-requests", { preHandler: [requireAdmin] }, async (request, reply) => {
     const actor = (request as any).user;
     const query = (request.query || {}) as { status?: string; teamId?: string };
     const requests = await teamsService.listMemberRequests(actor.id, query);
@@ -109,8 +107,8 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
     return reply.status(201).send({ success: true, team });
   });
 
-  // 4. PUT /api/teams/:id - Update team details, permissions, and members + positions
-  app.put("/:id", async (request, reply) => {
+  // 4. PUT /api/teams/:id - Update team details, permissions, and members + positions (Super Admin only)
+  app.put("/:id", { preHandler: [requireAdmin] }, async (request, reply) => {
     const { id } = request.params as { id: string };
     const parsed = updateTeamSchema.safeParse(request.body);
     if (!parsed.success) {
@@ -123,10 +121,10 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ success: true, team });
   });
 
-  // 4b. PUT /api/teams/:id/roles - Assign/replace roles for the whole team
+  // 4b. PUT /api/teams/:id/roles - Assign/replace roles for the whole team (Super Admin only)
   app.put(
     "/:id/roles",
-    { preHandler: [authorize({ permission: TeamPermissions.UPDATE_ANY })] },
+    { preHandler: [requireAdmin] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
       const actor = (request as any).user;
@@ -151,8 +149,8 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ success: true, message: "Team deleted successfully." });
   });
 
-  // 6. POST /api/teams/:id/members - Add user(s) to team with optional position
-  app.post("/:id/members", async (request, reply) => {
+  // 6. POST /api/teams/:id/members - Add user(s) to team (Super Admin only)
+  app.post("/:id/members", { preHandler: [requireAdmin] }, async (request, reply) => {
     const { id } = request.params as { id: string };
     const actor = (request as any).user;
     const parsed = addMembersSchema.safeParse(request.body);
@@ -168,8 +166,8 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ success: true, message: result.message });
   });
 
-  // 6b. POST /api/teams/:id/members/new - Create/upsert User and add to team
-  app.post("/:id/members/new", async (request, reply) => {
+  // 6b. POST /api/teams/:id/members/new - Create/upsert User and add to team (Super Admin only)
+  app.post("/:id/members/new", { preHandler: [requireAdmin] }, async (request, reply) => {
     const { id } = request.params as { id: string };
     const actor = (request as any).user;
     const parsed = createAndAddMemberSchema.safeParse(request.body);
@@ -190,8 +188,8 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
     });
   });
 
-  // 6c. PUT /api/teams/:id/members/:userId/roles - Update individual roles for a team member
-  app.put("/:id/members/:userId/roles", async (request, reply) => {
+  // 6c. PUT /api/teams/:id/members/:userId/roles - Update individual roles for a team member (Super Admin only)
+  app.put("/:id/members/:userId/roles", { preHandler: [requireAdmin] }, async (request, reply) => {
     const { id, userId } = request.params as { id: string; userId: string };
     const actor = (request as any).user;
     const parsed = updateMemberRolesSchema.safeParse(request.body);
@@ -207,8 +205,8 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ success: true, roles, message: "Member roles updated." });
   });
 
-  // 7. PATCH /api/teams/:id/members/:userId - Change a member's position inside the team
-  app.patch("/:id/members/:userId", async (request, reply) => {
+  // 7. PATCH /api/teams/:id/members/:userId - Change a member's position inside the team (Super Admin only)
+  app.patch("/:id/members/:userId", { preHandler: [requireAdmin] }, async (request, reply) => {
     const { id, userId } = request.params as { id: string; userId: string };
     const actor = (request as any).user;
     const parsed = updateMemberPositionSchema.safeParse(request.body);
@@ -225,8 +223,8 @@ export const teamsRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ success: true, member });
   });
 
-  // 8. DELETE /api/teams/:id/members/:userId - Remove user from team
-  app.delete("/:id/members/:userId", async (request, reply) => {
+  // 8. DELETE /api/teams/:id/members/:userId - Remove user from team (Super Admin only)
+  app.delete("/:id/members/:userId", { preHandler: [requireAdmin] }, async (request, reply) => {
     const { id, userId } = request.params as { id: string; userId: string };
     const actor = (request as any).user;
     const result = await teamsService.removeMember(id, userId, actor.id, (entry) =>

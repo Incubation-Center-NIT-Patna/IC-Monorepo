@@ -1,8 +1,19 @@
 import type { FastifyPluginAsync } from "fastify";
+import { z } from "zod";
 import { SettingsPermissions } from "@repo/rbac";
 import { prisma } from "@repo/database";
 import { requireAuth } from "../../middleware/auth";
 import { authorize } from "../../middleware/rbac";
+import { logActivity } from "../../middleware/activity-logger";
+
+const settingKeyParamsSchema = z.object({
+  key: z.string().min(1).max(100).regex(/^[a-zA-Z0-9_.-]+$/),
+});
+
+const putSettingBodySchema = z.object({
+  value: z.unknown().refine((v) => v !== undefined, "Setting value is required"),
+  category: z.string().min(1).max(60).trim().default("general"),
+});
 
 export const systemSettingsRoutes: FastifyPluginAsync = async (app) => {
   app.addHook("preHandler", requireAuth);
@@ -34,35 +45,29 @@ export const systemSettingsRoutes: FastifyPluginAsync = async (app) => {
       preHandler: [authorize({ permission: SettingsPermissions.UPDATE_ANY })],
     },
     async (request, reply) => {
-      const { key } = request.params as { key: string };
-      const user = (request as any).user;
-      const { value, category = "general" } = request.body as {
-        value: any;
-        category?: string;
-      };
-
-      if (value === undefined) {
-        return reply.status(400).send({ error: "Setting value is required" });
+      const parsedParams = settingKeyParamsSchema.safeParse(request.params);
+      if (!parsedParams.success) {
+        return reply.status(400).send({ error: parsedParams.error.flatten() });
       }
+      const parsedBody = putSettingBodySchema.safeParse(request.body);
+      if (!parsedBody.success) {
+        return reply.status(400).send({ error: parsedBody.error.flatten() });
+      }
+      const { key } = parsedParams.data;
+      const { value, category } = parsedBody.data;
 
       const updated = await prisma.systemSetting.upsert({
         where: { key },
-        update: { value, category },
-        create: { key, value, category },
+        update: { value: value as any, category },
+        create: { key, value: value as any, category },
       });
 
-      // Log to SystemActivityLog (prevent duplicate middleware log)
-      (request as any).activityLogged = true;
-      await prisma.systemActivityLog.create({
-        data: {
-          userId: user.id,
-          userName: user.name || user.email || "Administrator",
-          userRole: user.role || "Admin",
-          action: `Updated configuration settings: ${key.replace(/_/g, " ")}`,
-          category: "Settings",
-          type: "settings-updated",
-          status: "Approved",
-        },
+      await logActivity(request, {
+        action: `Updated configuration settings: ${key.replace(/_/g, " ")}`,
+        category: "Settings",
+        type: "settings-updated",
+        status: "Approved",
+        details: { key, category },
       });
 
       return reply.send({ success: true, setting: updated });

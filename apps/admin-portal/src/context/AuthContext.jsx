@@ -153,17 +153,13 @@ export function AuthProvider({ children }) {
       [PERMISSIONS.INDUCTION_SETTINGS]: ['induction_settings:read:any', 'induction_settings:update:any'],
     };
 
-    if (permission === PERMISSIONS.MANAGE_TEAMS && isTeamAdmin) {
-      return true;
-    }
-
     const alternatives = MAPPINGS[permission];
     if (alternatives && alternatives.some((alt) => permissions.includes(alt))) {
       return true;
     }
 
     return false;
-  }, [currentUser, isSuperAdmin, roles, permissions, isTeamAdmin]);
+  }, [currentUser, isSuperAdmin, roles, permissions]);
 
   /**
    * Granular CRUD check for a specific resource module (e.g. 'cms_gallery', 'create')
@@ -198,32 +194,22 @@ export function AuthProvider({ children }) {
     if (path.includes('/main-website/notices')) return hasPermission(PERMISSIONS.MANAGE_NOTICES);
     if (path.includes('/main-website/incubations')) return hasPermission(PERMISSIONS.MANAGE_INCUBATIONS);
     if (path.includes('/main-website/events')) return hasPermission(PERMISSIONS.MANAGE_EVENTS);
-    if (path.includes('/main-website/team')) return isTeamAdmin || hasPermission(PERMISSIONS.MANAGE_TEAM) || hasPermission(PERMISSIONS.MANAGE_TEAMS);
+    if (path.includes('/main-website/team')) return isSuperAdmin;
     if (path.includes('/main-website/gallery')) return hasPermission(PERMISSIONS.MANAGE_GALLERY);
     if (path.includes('/main-website/faqs')) return hasPermission(PERMISSIONS.MANAGE_FAQS);
     if (path.includes('/main-website/talks')) return hasPermission(PERMISSIONS.MANAGE_TALKS);
     if (path.includes('/main-website/queries')) return hasPermission(PERMISSIONS.MANAGE_QUERIES);
     if (path.includes('/users')) return isSuperAdmin;
-    if (path.startsWith('/team-management/')) {
-      const targetTeamId = path.split('/')[2]?.split('?')[0];
-      if (isSuperAdmin) return true;
-      return Boolean(
-        targetTeamId &&
-          (currentUser?.teams || []).some(
-            (t) => t.id === targetTeamId && getPositionRank(t.position) >= 2
-          )
-      );
-    }
-    if (path.includes('/team-management')) return isTeamAdmin || isSuperAdmin;
+    if (path.startsWith('/team-management')) return isSuperAdmin;
     if (path.includes('/induction/evaluation')) return hasPermission(PERMISSIONS.INDUCTION_EVALUATE);
-    if (path.includes('/induction/settings')) return hasPermission(PERMISSIONS.INDUCTION_SETTINGS);
+    if (path.includes('/induction/settings')) return isSuperAdmin || hasPermission(PERMISSIONS.INDUCTION_SETTINGS);
     if (path.includes('/induction')) return hasPermission(PERMISSIONS.INDUCTION_VIEW);
     if (path.includes('/role-management')) {
       return isSuperAdmin;
     }
 
     return false;
-  }, [currentUser, isSuperAdmin, roles, isTeamAdmin, hasPermission]);
+  }, [currentUser, isSuperAdmin, roles, hasPermission]);
 
   /**
    * Update Profile

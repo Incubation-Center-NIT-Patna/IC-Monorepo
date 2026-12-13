@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
+import { isFunctionalResource } from "@repo/rbac";
 import { prisma } from "@repo/database";
 import { requireAuth } from "../../middleware/auth";
 import { logActivity } from "../../middleware/activity-logger";
@@ -11,8 +12,16 @@ import {
   getPositionRank,
 } from "../../middleware/team-rbac";
 
+const functionalResourceSchema = z
+  .string()
+  .min(1)
+  .max(80)
+  .refine((val) => isFunctionalResource(val), {
+    message: "Resource must be one of the 8 functional modules.",
+  });
+
 const permissionEntrySchema = z.object({
-  resource: z.string().min(1).max(80),
+  resource: functionalResourceSchema,
   canView: z.boolean().default(false),
   canCreate: z.boolean().default(false),
   canUpdate: z.boolean().default(false),
@@ -27,7 +36,7 @@ const assignPermissionsSchema = z.object({
 });
 
 const delegatePermissionSchema = z.object({
-  resource: z.string().min(1).max(80),
+  resource: functionalResourceSchema,
   canView: z.boolean().default(false),
   canCreate: z.boolean().default(false),
   canUpdate: z.boolean().default(false),
@@ -52,7 +61,7 @@ export const memberPermissionsRoutes: FastifyPluginAsync = async (app) => {
       });
       if (!actorMembership || getPositionRank(actorMembership.position) < 2) {
         return reply.status(403).send({
-          error: "Forbidden: Only Super Admin, Developer, Lead, or Co-Lead can view member permissions.",
+          error: "Forbidden: Only Super Admin, Lead, or Co-Lead can view member permissions.",
         });
       }
     }

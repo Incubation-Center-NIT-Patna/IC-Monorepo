@@ -3,6 +3,7 @@ import { isAllowedGoogleEmail } from "@repo/auth/server";
 import {
   canManageTeamMember,
   getPositionRank,
+  getPositionRole,
   getVisibleActivityLogScope,
   hasPermission,
   hasSystemRole,
@@ -146,18 +147,17 @@ export const teamsService = {
             },
           });
         }
-        await tx.teamMember.deleteMany({
-          where: { userId: user.id, teamId: { not: reqRecord.teamId } },
-        });
         await tx.teamMember.upsert({
           where: { teamId_userId: { teamId: reqRecord.teamId, userId: user.id } },
           create: {
             teamId: reqRecord.teamId,
             userId: user.id,
             position: payload.position || "Member",
+            positionRole: getPositionRole(payload.position),
           },
           update: {
             position: payload.position || "Member",
+            positionRole: getPositionRole(payload.position),
           },
         });
         const roleIds: string[] = Array.isArray(payload.roleIds) ? payload.roleIds : [];
@@ -174,18 +174,17 @@ export const teamsService = {
           }
         }
       } else if (reqRecord.type === "ADD_EXISTING" && reqRecord.targetUserId) {
-        await tx.teamMember.deleteMany({
-          where: { userId: reqRecord.targetUserId, teamId: { not: reqRecord.teamId } },
-        });
         await tx.teamMember.upsert({
           where: { teamId_userId: { teamId: reqRecord.teamId, userId: reqRecord.targetUserId } },
           create: {
             teamId: reqRecord.teamId,
             userId: reqRecord.targetUserId,
             position: payload.position || "Member",
+            positionRole: getPositionRole(payload.position),
           },
           update: {
             position: payload.position || "Member",
+            positionRole: getPositionRole(payload.position),
           },
         });
       } else if (reqRecord.type === "DELETE_MEMBER" && reqRecord.targetUserId) {
@@ -668,9 +667,6 @@ export const teamsService = {
           }));
 
     for (const entry of memberEntries) {
-      await prisma.teamMember.deleteMany({
-        where: { userId: entry.userId, teamId: { not: team.id } },
-      });
       await prisma.teamMember.upsert({
         where: {
           teamId_userId: {
@@ -682,10 +678,12 @@ export const teamsService = {
           teamId: team.id,
           userId: entry.userId,
           position: entry.position || "Member",
+          positionRole: getPositionRole(entry.position),
           order: entry.order ?? 0,
         },
         update: {
           position: entry.position || "Member",
+          positionRole: getPositionRole(entry.position),
           order: entry.order ?? 0,
         },
       });
@@ -916,21 +914,18 @@ export const teamsService = {
         }
 
         for (const [userId, entry] of nextMembersMap.entries()) {
-          if (!existingMemberMap.has(userId)) {
-            await tx.teamMember.deleteMany({
-              where: { userId, teamId: { not: id } },
-            });
-          }
           await tx.teamMember.upsert({
             where: { teamId_userId: { teamId: id, userId } },
             create: {
               teamId: id,
               userId,
               position: entry.position,
+              positionRole: getPositionRole(entry.position),
               order: entry.order,
             },
             update: {
               position: entry.position,
+              positionRole: getPositionRole(entry.position),
               order: entry.order,
             },
           });
@@ -1099,9 +1094,6 @@ export const teamsService = {
 
     await prisma.$transaction(async (tx) => {
       for (const userId of data.userIds) {
-        await tx.teamMember.deleteMany({
-          where: { userId, teamId: { not: id } },
-        });
         await tx.teamMember.upsert({
           where: {
             teamId_userId: {
@@ -1113,9 +1105,11 @@ export const teamsService = {
             teamId: id,
             userId,
             position: data.position,
+            positionRole: getPositionRole(data.position),
           },
           update: {
             position: data.position,
+            positionRole: getPositionRole(data.position),
           },
         });
       }
@@ -1310,18 +1304,17 @@ export const teamsService = {
         });
       }
 
-      await tx.teamMember.deleteMany({
-        where: { userId: user.id, teamId: { not: id } },
-      });
       await tx.teamMember.upsert({
         where: { teamId_userId: { teamId: id, userId: user.id } },
         create: {
           teamId: id,
           userId: user.id,
           position: data.position,
+          positionRole: getPositionRole(data.position),
         },
         update: {
           position: data.position,
+          positionRole: getPositionRole(data.position),
         },
       });
 
@@ -1465,6 +1458,7 @@ export const teamsService = {
         where: { teamId_userId: { teamId: id, userId } },
         data: {
           position: data.position,
+          positionRole: getPositionRole(data.position),
           ...(data.order !== undefined ? { order: data.order } : {}),
         },
         include: {
@@ -1593,24 +1587,28 @@ export const teamsService = {
       }
     }
 
-    const { allowedUserIds } = await getVisibleActivityLogScope(actorId, id);
+    const { scope, teamFilters } = await getVisibleActivityLogScope(actorId, id);
+    const teamFilter = teamFilters.find((f) => f.teamId === id);
 
     return prisma.systemActivityLog.findMany({
       where: {
-        ...(allowedUserIds !== null ? { userId: { in: allowedUserIds } } : {}),
-        details: {
-          path: ["teamId"],
-          equals: id,
-        },
+        teamId: id,
+        ...(scope !== "all"
+          ? { userId: { in: teamFilter ? teamFilter.userIds : [actorId] } }
+          : {}),
       },
       orderBy: { timestamp: "desc" },
       take: 50,
       select: {
         id: true,
         userId: true,
+        teamId: true,
         userName: true,
         userRole: true,
+        resource: true,
         action: true,
+        targetEntity: true,
+        targetId: true,
         category: true,
         type: true,
         status: true,

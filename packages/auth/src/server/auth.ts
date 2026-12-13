@@ -50,19 +50,11 @@ function isEventsPortalContext(ctx: any): boolean {
     return Array.isArray(val) ? val[0] || "" : String(val || "");
   };
 
-  if (getHeader("x-auth-portal").toLowerCase() === "events") return true;
-
   const origin = getHeader("origin").replace(/\/+$/, "");
   const referer = getHeader("referer");
-  if (eventsPortalOrigin && (origin === eventsPortalOrigin || referer.startsWith(eventsPortalOrigin))) {
-    return true;
-  }
-
-  // Email/password sign-up & sign-in are only used by events-portal (unless explicitly from admin-portal)
-  const reqUrl = String(ctx?.request?.url || ctx?.path || "");
   if (
-    (reqUrl.includes("/sign-up/email") || reqUrl.includes("/sign-in/email")) &&
-    (!adminPortalOrigin || (origin !== adminPortalOrigin && !referer.startsWith(adminPortalOrigin)))
+    eventsPortalOrigin &&
+    (origin === eventsPortalOrigin || referer.startsWith(eventsPortalOrigin))
   ) {
     return true;
   }
@@ -106,6 +98,7 @@ export const auth = betterAuth({
   trustedProxies: true,
 
   advanced: {
+    useSecureCookies: process.env.NODE_ENV === "production",
     crossSubDomainCookies: {
       enabled: !isLocalhost,
       domain: cookieDomain,
@@ -131,7 +124,7 @@ export const auth = betterAuth({
   account: {
     accountLinking: {
       enabled: true,
-      requireLocalEmailVerified: false,
+      requireLocalEmailVerified: true,
     },
   },
 

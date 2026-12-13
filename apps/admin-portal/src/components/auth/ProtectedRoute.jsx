@@ -10,9 +10,8 @@ import Loader from '@/components/ui/Loader';
 export default function ProtectedRoute({
   children,
   requiredPermission = null,
-  allowTeamAdmin = false,
 }) {
-  const { currentUser, canAccessRoute, hasPermission, isTeamAdmin, isLoading } = useAuth();
+  const { currentUser, canAccessRoute, hasPermission, isLoading } = useAuth();
   const pathname = usePathname();
 
   if (isLoading) {
@@ -21,9 +20,7 @@ export default function ProtectedRoute({
 
   const isAllowed =
     canAccessRoute(pathname) &&
-    (!requiredPermission ||
-      hasPermission(requiredPermission) ||
-      (allowTeamAdmin && isTeamAdmin));
+    (!requiredPermission || hasPermission(requiredPermission));
 
   if (!isAllowed) {
     return (

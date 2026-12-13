@@ -42,16 +42,45 @@ export class RoleService {
     return this.repository.listRoles();
   }
 
-  async assignRole(userId: string, roleId: string): Promise<void> {
+  async assignRole(
+    userId: string,
+    roleId: string,
+    options?: { actorIsSuperAdmin?: boolean },
+  ): Promise<void> {
     const existing = await this.repository.getRole(roleId);
     if (!existing) {
       throw new Error("Role not found");
     }
 
+    if (
+      existing.isSystem &&
+      existing.name.trim().toLowerCase() === "super admin" &&
+      !options?.actorIsSuperAdmin
+    ) {
+      throw new Error("Forbidden: Only Super Admins can assign the Super Admin role.");
+    }
+
     return this.repository.assignRoleToUser(userId, roleId);
   }
 
-  async removeRole(userId: string, roleId: string): Promise<void> {
+  async removeRole(
+    userId: string,
+    roleId: string,
+    options?: { actorIsSuperAdmin?: boolean },
+  ): Promise<void> {
+    const existing = await this.repository.getRole(roleId);
+    if (!existing) {
+      throw new Error("Role not found");
+    }
+
+    if (
+      existing.isSystem &&
+      existing.name.trim().toLowerCase() === "super admin" &&
+      !options?.actorIsSuperAdmin
+    ) {
+      throw new Error("Forbidden: Only Super Admins can remove the Super Admin role.");
+    }
+
     return this.repository.removeRoleFromUser(userId, roleId);
   }
 

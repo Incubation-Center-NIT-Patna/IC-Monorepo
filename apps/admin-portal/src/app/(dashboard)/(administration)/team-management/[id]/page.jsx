@@ -145,7 +145,7 @@ export default function TeamDetailPage() {
   const teamHasFullAccess = useMemo(
     () =>
       (team?.roles || []).some((r) =>
-        ['super admin', 'super_admin', 'developer'].includes(
+        ['super admin', 'super_admin'].includes(
           (r.name || '').trim().toLowerCase()
         )
       ),
@@ -343,19 +343,13 @@ export default function TeamDetailPage() {
     setSelectedRoleIds(currentIds);
   };
 
-  const canEditMemberPosition = (member) => {
-    if (!member) return false;
-    if (canManageTeamInfo) return true;
-    if (actorTeamRank >= 3) return true;
-    if (actorTeamRank === 2) return getDesignationRank(member.position) < actorTeamRank;
-    return false;
-  };
+  const canEditMemberPosition = (member) => Boolean(member && isSuperAdmin);
 
   const canSuspendMember = (member) =>
     Boolean(member && isSuperAdmin && member.id !== currentUser?.id);
 
   const canRemoveMember = (member) =>
-    Boolean(member && member.id !== currentUser?.id && canEditMemberPosition(member));
+    Boolean(member && isSuperAdmin && member.id !== currentUser?.id);
 
   const handleSaveAdditionalAccess = async () => {
     if (!accessModalMember) return;
@@ -444,7 +438,7 @@ export default function TeamDetailPage() {
   const secInfo = sectionBadge(team?.type);
 
   return (
-    <ProtectedRoute requiredPermission={PERMISSIONS.MANAGE_TEAMS} allowTeamAdmin>
+    <ProtectedRoute requiredPermission={PERMISSIONS.MANAGE_TEAMS}>
       <div className="space-y-4 agy-fade-up">
         <Toast toast={toast} onClose={() => setToast(null)} />
 
@@ -487,10 +481,10 @@ export default function TeamDetailPage() {
                     disabled={isLoading}
                     iconClassName={isLoading ? 'animate-spin' : ''}
                   />
-                  {(isSuperAdmin || actorTeamRank >= 2) && (
+                  {isSuperAdmin && (
                     <TableActionButton
                       icon={Edit2}
-                      label={isSuperAdmin ? 'Edit Team' : 'Edit Description'}
+                      label="Edit Team"
                       size="md"
                       tooltipSide="bottom"
                       onClick={openEditTeamModal}
@@ -506,14 +500,16 @@ export default function TeamDetailPage() {
                       onClick={() => setDeleteTeamConfirmOpen(true)}
                     />
                   )}
-                  <TableActionButton
-                    icon={UserPlus}
-                    label={showAddForm ? 'Close Add Panel' : 'Add Member'}
-                    tone="primary"
-                    size="md"
-                    tooltipSide="bottom"
-                    onClick={() => setShowAddForm((prev) => !prev)}
-                  />
+                  {isSuperAdmin && (
+                    <TableActionButton
+                      icon={UserPlus}
+                      label={showAddForm ? 'Close Add Panel' : 'Add Member'}
+                      tone="primary"
+                      size="md"
+                      tooltipSide="bottom"
+                      onClick={() => setShowAddForm((prev) => !prev)}
+                    />
+                  )}
                 </div>
               }
             />
@@ -789,7 +785,7 @@ export default function TeamDetailPage() {
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 mb-4">
                     Add members to this team to manage their positions and additional resource access.
                   </p>
-                  {members.length === 0 && (
+                  {isSuperAdmin && members.length === 0 && (
                     <Button
                       variant="primary"
                       size="sm"

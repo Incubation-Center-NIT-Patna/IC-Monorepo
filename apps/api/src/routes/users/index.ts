@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { UserPermissions } from "@repo/rbac";
+import { getPositionRole, UserPermissions } from "@repo/rbac";
 import { prisma } from "@repo/database";
 import { isAllowedGoogleEmail } from "@repo/auth/server";
 import { requireAuth } from "../../middleware/auth";
@@ -367,13 +367,22 @@ export async function usersRoutes(app: FastifyInstance) {
         }
       }
 
-      if (targetTeamId) {
-        await prisma.teamMember.deleteMany({ where: { userId: user.id } });
-        await prisma.teamMember.create({
-          data: {
+      const targetTeamIds = Array.from(
+        new Set(
+          (teamIds && teamIds.length > 0 ? teamIds : targetTeamId ? [targetTeamId] : []).filter(
+            Boolean,
+          ),
+        ),
+      );
+      if (targetTeamIds.length > 0) {
+        await prisma.teamMember.createMany({
+          data: targetTeamIds.map((tId) => ({
             userId: user.id,
-            teamId: targetTeamId,
-          },
+            teamId: tId,
+            position: "Member",
+            positionRole: "MEMBER" as const,
+          })),
+          skipDuplicates: true,
         });
       }
 
@@ -617,6 +626,16 @@ export async function usersRoutes(app: FastifyInstance) {
         return reply.status(404).send({ error: "User not found" });
       }
 
+      if (
+        data.data.email &&
+        data.data.email.toLowerCase() !== (existing.email || "").toLowerCase() &&
+        !isAllowedGoogleEmail(data.data.email)
+      ) {
+        return reply.status(400).send({
+          error: "Invalid email address. A valid institutional Google email is required.",
+        });
+      }
+
       const actor = (request as any).user;
       const targetRoles = await roleService.getUserRoles(id);
 
@@ -624,108 +643,157 @@ export async function usersRoutes(app: FastifyInstance) {
         (r) => r.name.toLowerCase() === "super admin",
       );
 
-      const user = await prisma.user.update({
-        where: { id },
-        data: {
-          name: data.data.name,
-          email: data.data.email,
-          phoneNumber: data.data.phoneNumber,
-        },
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          phoneNumber: true,
-          updatedAt: true,
-        },
-      });
+      // Run demotion protection BEFORE any mutation, then execute profile, role,
+      // and team updates atomically in one transaction.
+      const txResult = await prisma.$transaction(async (tx) => {
+        if (data.data.roleIds !== undefined) {
+          const superAdminRole = await tx.role.findUnique({
+            where: { name: "Super Admin" },
+          });
 
-      if (data.data.roleIds !== undefined) {
-        const superAdminRole = await prisma.role.findUnique({
-          where: { name: "Super Admin" },
+          if (
+            targetIsSuperAdmin &&
+            superAdminRole &&
+            !data.data.roleIds.includes(superAdminRole.id)
+          ) {
+            const activeSuperAdminCount = await tx.userRole.count({
+              where: {
+                roleId: superAdminRole.id,
+                userId: { not: id },
+                user: { banned: false },
+              },
+            });
+            if (activeSuperAdminCount === 0) {
+              return {
+                error:
+                  "Protected role: Cannot remove or demote the only active Super Admin in the system.",
+              } as const;
+            }
+          }
+        }
+
+        const updatedUser = await tx.user.update({
+          where: { id },
+          data: {
+            name: data.data.name,
+            email: data.data.email,
+            phoneNumber: data.data.phoneNumber,
+          },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            phoneNumber: true,
+            updatedAt: true,
+          },
         });
 
-        // Protect the last active Super Admin from demotion
-        if (
-          targetIsSuperAdmin &&
-          superAdminRole &&
-          !data.data.roleIds.includes(superAdminRole.id)
-        ) {
-          const activeSuperAdminCount = await prisma.userRole.count({
-            where: {
-              roleId: superAdminRole.id,
-              userId: { not: id },
-              user: { banned: false },
-            },
-          });
-          if (activeSuperAdminCount === 0) {
-            return reply.status(400).send({
-              error:
-                "Protected role: Cannot remove or demote the only active Super Admin in the system.",
+        if (data.data.roleIds !== undefined) {
+          await tx.userRole.deleteMany({ where: { userId: id } });
+          if (data.data.roleIds.length > 0) {
+            await tx.userRole.createMany({
+              data: data.data.roleIds.map((roleId) => ({ userId: id, roleId })),
             });
           }
         }
 
-        await prisma.userRole.deleteMany({ where: { userId: id } });
-        if (data.data.roleIds.length > 0) {
-          await prisma.userRole.createMany({
-            data: data.data.roleIds.map((roleId) => ({ userId: id, roleId })),
+        if (data.data.teamIds !== undefined) {
+          const requestedTeamIds = Array.from(new Set(data.data.teamIds.filter(Boolean)));
+          const existingMemberships = await tx.teamMember.findMany({
+            where: { userId: id },
+            select: { teamId: true, position: true, order: true },
           });
-        }
-      }
+          const existingMap = new Map(existingMemberships.map((m) => [m.teamId, m]));
+          const toDelete = existingMemberships
+            .map((m) => m.teamId)
+            .filter((tId) => !requestedTeamIds.includes(tId));
+          if (toDelete.length > 0) {
+            await tx.teamMember.deleteMany({
+              where: { userId: id, teamId: { in: toDelete } },
+            });
+          }
+          for (const tId of requestedTeamIds) {
+            if (!existingMap.has(tId)) {
+              await tx.teamMember.create({
+                data: {
+                  teamId: tId,
+                  userId: id,
+                  position: data.data.position || "Member",
+                  positionRole: getPositionRole(data.data.position),
+                },
+              });
+            }
+          }
+        } else if (data.data.teamId !== undefined) {
+          const targetTeamId = data.data.teamId ?? null;
+          const currentMembership = await tx.teamMember.findFirst({
+            where: { userId: id },
+            select: { teamId: true, position: true, order: true },
+          });
+          const currentTeamId = currentMembership?.teamId ?? null;
 
-      if (data.data.teamId !== undefined || data.data.teamIds !== undefined) {
-        const targetTeamId =
-          (data.data.teamId !== undefined ? data.data.teamId : data.data.teamIds?.[0]) ?? null;
-
-        const currentMembership = await prisma.teamMember.findFirst({
-          where: { userId: id },
-          select: { teamId: true, position: true, order: true },
-        });
-        const currentTeamId = currentMembership?.teamId ?? null;
-
-        if (targetTeamId !== currentTeamId) {
-          await prisma.teamMember.deleteMany({ where: { userId: id } });
-          if (targetTeamId) {
-            await prisma.teamMember.create({
+          if (targetTeamId !== currentTeamId) {
+            if (currentTeamId) {
+              await tx.teamMember.deleteMany({ where: { userId: id, teamId: currentTeamId } });
+            }
+            if (targetTeamId) {
+              const nextPosition = data.data.position || currentMembership?.position || "Member";
+              await tx.teamMember.upsert({
+                where: { teamId_userId: { teamId: targetTeamId, userId: id } },
+                create: {
+                  teamId: targetTeamId,
+                  userId: id,
+                  position: nextPosition,
+                  positionRole: getPositionRole(nextPosition),
+                  order: currentMembership?.order ?? 0,
+                },
+                update: {
+                  position: nextPosition,
+                  positionRole: getPositionRole(nextPosition),
+                },
+              });
+            }
+          } else if (
+            targetTeamId &&
+            data.data.position &&
+            data.data.position !== currentMembership?.position
+          ) {
+            await tx.teamMember.update({
+              where: { teamId_userId: { teamId: targetTeamId, userId: id } },
               data: {
-                teamId: targetTeamId,
-                userId: id,
-                position: data.data.position || currentMembership?.position || "Member",
-                order: currentMembership?.order ?? 0,
+                position: data.data.position,
+                positionRole: getPositionRole(data.data.position),
               },
             });
           }
-        } else if (
-          targetTeamId &&
-          data.data.position &&
-          data.data.position !== currentMembership?.position
-        ) {
-          await prisma.teamMember.update({
-            where: { teamId_userId: { teamId: targetTeamId, userId: id } },
-            data: { position: data.data.position },
-          });
         }
+
+        await tx.systemActivityLog.create({
+          data: {
+            userId: actor.id,
+            userName: actor.name || actor.email || "Super Admin",
+            userRole: actor.role || "Super Admin",
+            action: `Updated user "${updatedUser.name || updatedUser.email}" (${updatedUser.email})`,
+            category: "Users",
+            type: "user-action",
+            status: "Updated",
+            details: {
+              targetUserId: id,
+              updatedFields: Object.keys(data.data),
+            },
+          },
+        });
+
+        return { user: updatedUser } as const;
+      });
+
+      if ("error" in txResult) {
+        return reply.status(400).send({ error: txResult.error });
       }
 
-      await prisma.systemActivityLog.create({
-        data: {
-          userId: actor.id,
-          userName: actor.name || actor.email || "Super Admin",
-          userRole: actor.role || "Super Admin",
-          action: `Updated user "${user.name || user.email}" (${user.email})`,
-          category: "Users",
-          type: "user-action",
-          status: "Updated",
-          details: {
-            targetUserId: id,
-            updatedFields: Object.keys(data.data),
-          },
-        },
-      });
       (request as any).activityLogged = true;
 
-      return reply.send({ user });
+      return reply.send({ user: txResult.user });
     },
   );
 

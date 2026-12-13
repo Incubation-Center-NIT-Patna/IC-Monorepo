@@ -5,7 +5,7 @@ import { prisma } from "@repo/database";
 
 import { requireAuth } from "../../middleware/auth";
 import { authorize } from "../../middleware/rbac";
-import { roleService } from "../../rbac";
+import { getRequestAuthContext, roleService } from "../../rbac";
 
 const createRoleSchema = z.object({
   name: z.string().min(2, "Role name must be at least 2 characters"),
@@ -371,10 +371,15 @@ export async function rolesRoutes(app: FastifyInstance) {
           return reply.status(400).send({ error: "userId is required" });
         }
 
-        await roleService.assignRole(userId, id);
+        const actor = (request as any).user;
+        const actorAuth = await getRequestAuthContext(request, actor.id);
+        await roleService.assignRole(userId, id, {
+          actorIsSuperAdmin: actorAuth.isSuperAdmin,
+        });
         return reply.send({ success: true });
       } catch (err: any) {
-        return reply.status(400).send({ error: err.message });
+        const status = err?.message?.startsWith("Forbidden:") ? 403 : 400;
+        return reply.status(status).send({ error: err.message });
       }
     },
   );
@@ -391,10 +396,15 @@ export async function rolesRoutes(app: FastifyInstance) {
     async (request, reply) => {
       try {
         const { id, userId } = request.params as { id: string; userId: string };
-        await roleService.removeRole(userId, id);
+        const actor = (request as any).user;
+        const actorAuth = await getRequestAuthContext(request, actor.id);
+        await roleService.removeRole(userId, id, {
+          actorIsSuperAdmin: actorAuth.isSuperAdmin,
+        });
         return reply.send({ success: true });
       } catch (err: any) {
-        return reply.status(400).send({ error: err.message });
+        const status = err?.message?.startsWith("Forbidden:") ? 403 : 400;
+        return reply.status(status).send({ error: err.message });
       }
     },
   );

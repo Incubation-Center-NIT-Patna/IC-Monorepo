@@ -21,6 +21,8 @@ const createPublicQuerySchema = z.object({
   subject: z.string().max(120).trim().optional().nullable(),
   stage: z.string().max(80).trim().optional().nullable(),
   message: z.string().min(10, "Message must be at least 10 characters").max(5000).trim(),
+  website: z.string().max(200).optional(),
+  _gotcha: z.string().max(200).optional(),
 });
 
 export const publicMainWebsiteRoutes: FastifyPluginAsync = async (app) => {
@@ -76,7 +78,16 @@ export const publicMainWebsiteRoutes: FastifyPluginAsync = async (app) => {
         });
       }
 
-      const { name, email, phone, domain, subject, stage, message } = parsed.data;
+      const { name, email, phone, domain, subject, stage, message, website, _gotcha } =
+        parsed.data;
+
+      // Honeypot bot trap: silently accept without persisting
+      if ((website && website.trim()) || (_gotcha && _gotcha.trim())) {
+        return reply.status(201).send({
+          success: true,
+          query: { id: "accepted", name, status: "New", submittedAt: new Date().toISOString() },
+        });
+      }
 
       const created = await prisma.cmsQuery.create({
         data: {
