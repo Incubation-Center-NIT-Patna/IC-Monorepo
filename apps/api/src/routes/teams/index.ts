@@ -1,5 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
-import { requireAuth } from "../../middleware/auth";
+import { requireAdminPortalAuth } from "../../middleware/auth";
 import { logActivity } from "../../middleware/activity-logger";
 import { requireAdmin } from "../../middleware/adminAuth";
 import { memberPermissionsRoutes } from "./member-permissions";
@@ -15,7 +15,7 @@ import {
 import { teamsService, TeamsServiceError } from "./teams.service";
 
 export const teamsRoutes: FastifyPluginAsync = async (app) => {
-  app.addHook("preHandler", requireAuth);
+  app.addHook("preHandler", requireAdminPortalAuth);
 
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof TeamsServiceError) {

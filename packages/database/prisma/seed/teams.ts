@@ -52,6 +52,7 @@ export async function seedTeams(prisma: PrismaClient): Promise<void> {
           email: u.email,
           name: u.name,
           emailVerified: true,
+          userType: "ADMIN_USER",
           department: u.department,
           post: u.post,
           creationSource: "manual",

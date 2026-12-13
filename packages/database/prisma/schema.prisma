@@ -14,6 +14,12 @@ datasource db {
 
 // Better auth tables
 
+enum UserType {
+  ADMIN_USER
+  CANDIDATE
+  EVENT_PARTICIPANT
+}
+
 model User {
   id                  String           @id
   name                String?
@@ -22,6 +28,7 @@ model User {
   phoneNumber         String?          @unique
   phoneNumberVerified Boolean          @default(false)
   image               String?
+  userType            UserType         @default(CANDIDATE)
   banned              Boolean          @default(false)
   bannedAt            DateTime?
   bannedReason        String?
@@ -67,6 +74,7 @@ model User {
   reviewedMemberRequests  TeamMemberRequest[] @relation("ReviewedMemberRequests")
 
   @@index([banned, createdAt])
+  @@index([userType])
   @@map("user")
 }
 

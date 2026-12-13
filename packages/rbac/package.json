@@ -11,6 +11,7 @@
   "scripts": {
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
+    "check-types": "tsc --noEmit",
     "test": "node --experimental-strip-types --test src/positions.test.ts"
   },
   "devDependencies": {

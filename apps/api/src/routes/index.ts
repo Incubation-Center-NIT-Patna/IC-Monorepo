@@ -7,6 +7,7 @@ import { recoveryRoutes } from "./recovery";
 import { adminRecoveryRoutes } from "./admin/recoveries";
 import { eventsRoutes } from "./events";
 import { inductionRoutes } from "../modules/incubation";
+import { publicCandidateVerificationRoutes } from "../modules/incubation/routes/public-verification";
 import { cmsRoutes, publicMainWebsiteRoutes } from "../modules/main-website";
 import { activityLogsRoutes } from "./activity-logs";
 import { systemSettingsRoutes } from "./settings";
@@ -26,6 +27,7 @@ export function registerRoutes(app: FastifyInstance) {
   app.register(inductionRoutes, { prefix: "/api/induction" });
   app.register(cmsRoutes, { prefix: "/api/cms" });
   app.register(publicMainWebsiteRoutes, { prefix: "/api/public" });
+  app.register(publicCandidateVerificationRoutes, { prefix: "/api/public" });
   app.register(activityLogsRoutes, { prefix: "/api/activity-logs" });
   app.register(systemSettingsRoutes, { prefix: "/api/settings" });
   app.register(dashboardRoutes, { prefix: "/api/dashboard" });

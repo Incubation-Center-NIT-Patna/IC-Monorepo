@@ -7,7 +7,10 @@ import { rolesRoutes } from "./index";
 import { roleService, permissionService } from "../../rbac";
 
 describe("GET /api/roles", () => {
+  const originalFindUnique = prisma.user.findUnique;
+
   afterEach(() => {
+    prisma.user.findUnique = originalFindUnique;
     mock.restoreAll();
   });
 
@@ -20,10 +23,16 @@ describe("GET /api/roles", () => {
         email: "admin@example.com",
         image: null,
         banned: false,
+        userType: "ADMIN_USER",
         department: null,
         post: null,
       },
     }));
+
+    (prisma.user as any).findUnique = async () => ({
+      userType: "ADMIN_USER",
+      banned: false,
+    });
 
     // Super Admin has system role, but zero team memberships
     mock.method(permissionService, "getAuthorizationContext", async () => ({
@@ -60,10 +69,16 @@ describe("GET /api/roles", () => {
         email: "member@example.com",
         image: null,
         banned: false,
+        userType: "ADMIN_USER",
         department: null,
         post: null,
       },
     }));
+
+    (prisma.user as any).findUnique = async () => ({
+      userType: "ADMIN_USER",
+      banned: false,
+    });
 
     mock.method(permissionService, "getAuthorizationContext", async () => ({
       userId: "member-1",
@@ -93,10 +108,16 @@ describe("GET /api/roles", () => {
         email: "manager@example.com",
         image: null,
         banned: false,
+        userType: "ADMIN_USER",
         department: null,
         post: null,
       },
     }));
+
+    (prisma.user as any).findUnique = async () => ({
+      userType: "ADMIN_USER",
+      banned: false,
+    });
 
     mock.method(permissionService, "getAuthorizationContext", async () => ({
       userId: "manager-1",

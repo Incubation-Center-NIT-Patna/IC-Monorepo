@@ -10,7 +10,20 @@ import { registerActivityLogger } from "./middleware/activity-logger";
 
 export function buildApp() {
   const app = Fastify({
-    logger: { level: env.NODE_ENV === "production" ? "info" : "debug" },
+    logger: {
+      level: env.NODE_ENV === "production" ? "info" : "debug",
+      redact: {
+        paths: [
+          "req.headers.cookie",
+          "req.headers.authorization",
+          "*.token",
+          "*.password",
+          "*.secret",
+          "*.claimToken",
+        ],
+        censor: "[REDACTED]",
+      },
+    },
     trustProxy: true,
     bodyLimit: 1024 * 1024, // 1 MB JSON/text body limit
   });

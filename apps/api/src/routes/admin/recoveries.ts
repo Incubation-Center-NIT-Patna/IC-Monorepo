@@ -2,7 +2,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { prisma } from "@repo/database";
 import { UserPermissions } from "@repo/rbac";
-import { requireAuth } from "../../middleware/auth";
+import { requireAdminPortalAuth } from "../../middleware/auth";
 import { authorize } from "../../middleware/rbac";
 
 export const adminRecoveryRoutes: FastifyPluginAsync = async (app) => {
@@ -11,7 +11,7 @@ export const adminRecoveryRoutes: FastifyPluginAsync = async (app) => {
     "/recoveries",
     {
       preHandler: [
-        requireAuth,
+        requireAdminPortalAuth,
         authorize({ permission: UserPermissions.READ_ANY }),
       ],
     },
@@ -34,7 +34,7 @@ export const adminRecoveryRoutes: FastifyPluginAsync = async (app) => {
     "/recoveries/:id/resolve",
     {
       preHandler: [
-        requireAuth,
+        requireAdminPortalAuth,
         authorize({ permission: UserPermissions.UPDATE_ANY }),
       ],
     },
@@ -66,7 +66,7 @@ export const adminRecoveryRoutes: FastifyPluginAsync = async (app) => {
     "/cooldown/reset",
     {
       preHandler: [
-        requireAuth,
+        requireAdminPortalAuth,
         authorize({ permission: UserPermissions.UPDATE_ANY }),
       ],
     },

@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync } from "fastify";
 import { cloudinaryService } from "../../lib/cloudinary";
-import { requireAuth } from "../../middleware/auth";
+import { requireAdminPortalAuth } from "../../middleware/auth";
 import { hasAnyTeamPermission } from "../../middleware/team-rbac";
 import { permissionService } from "../../rbac";
 
@@ -17,7 +17,7 @@ const CMS_UPLOAD_RESOURCES = [
 ];
 
 export const uploadRoutes: FastifyPluginAsync = async (app) => {
-  app.addHook("preHandler", requireAuth);
+  app.addHook("preHandler", requireAdminPortalAuth);
 
   app.get("/status", async (_request, reply) => {
     return reply.send({

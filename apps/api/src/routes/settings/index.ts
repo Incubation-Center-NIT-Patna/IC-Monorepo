@@ -2,7 +2,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { SettingsPermissions } from "@repo/rbac";
 import { prisma } from "@repo/database";
-import { requireAuth } from "../../middleware/auth";
+import { requireAdminPortalAuth } from "../../middleware/auth";
 import { authorize } from "../../middleware/rbac";
 import { logActivity } from "../../middleware/activity-logger";
 
@@ -16,7 +16,7 @@ const putSettingBodySchema = z.object({
 });
 
 export const systemSettingsRoutes: FastifyPluginAsync = async (app) => {
-  app.addHook("preHandler", requireAuth);
+  app.addHook("preHandler", requireAdminPortalAuth);
 
   // 1. GET /api/settings/:key
   app.get(

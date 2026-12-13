@@ -93,6 +93,17 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
   },
+
+  user: {
+    additionalFields: {
+      userType: {
+        type: "string",
+        required: false,
+        defaultValue: "CANDIDATE",
+        input: false,
+      },
+    },
+  },
   
   trustedOrigins,
   trustedProxies: true,
@@ -134,7 +145,12 @@ export const auth = betterAuth({
         before: async (user, ctx) => {
           // Events portal allows open participant registration; admin portal requires pre-registration + allowed Google domain
           if (isEventsPortalContext(ctx)) {
-            return;
+            return {
+              data: {
+                ...user,
+                userType: "EVENT_PARTICIPANT",
+              },
+            };
           }
 
           // Reject unverified Google accounts
@@ -178,7 +194,13 @@ export const auth = betterAuth({
         before: async (session, ctx) => {
           const targetUser = await prisma.user.findUnique({
             where: { id: session.userId },
-            select: { id: true, email: true, emailVerified: true, banned: true },
+            select: {
+              id: true,
+              email: true,
+              emailVerified: true,
+              banned: true,
+              userType: true,
+            },
           });
 
           if (!targetUser) {
@@ -191,6 +213,20 @@ export const auth = betterAuth({
           if (targetUser.banned) {
             throw new APIError("FORBIDDEN", {
               message: "Account suspended. Please contact administration.",
+            });
+          }
+
+          if (!isEventsPortalContext(ctx) && targetUser.userType !== "ADMIN_USER") {
+            throw new APIError("FORBIDDEN", {
+              message:
+                "Access denied. Admin Portal access is restricted to authorized administrative accounts.",
+            });
+          }
+
+          if (!isEventsPortalContext(ctx) && !targetUser.emailVerified) {
+            throw new APIError("FORBIDDEN", {
+              message:
+                "Email address is not verified. Please complete verification before signing in.",
             });
           }
 

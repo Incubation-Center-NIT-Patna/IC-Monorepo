@@ -137,6 +137,7 @@ export const teamsService = {
               name: payload.name || email,
               email,
               emailVerified: true,
+              userType: "ADMIN_USER",
               department: payload.department || null,
               post: payload.post || null,
               bio: payload.bio || null,
@@ -584,17 +585,15 @@ export const teamsService = {
     } = data;
 
     if (roleIds && roleIds.length > 0) {
-      const actorAuth = await permissionService.getAuthorizationContext(actorId);
-      if (!actorAuth.isSuperAdmin) {
-        const superAdminRole = await prisma.role.findUnique({
-          where: { name: "Super Admin" },
-        });
-        if (superAdminRole && roleIds.includes(superAdminRole.id)) {
-          throw new TeamsServiceError(
-            403,
-            "Only Super Admins can assign the Super Admin role to a team.",
-          );
-        }
+      const systemRolesInRequest = await prisma.role.findMany({
+        where: { id: { in: roleIds }, isSystem: true },
+        select: { name: true },
+      });
+      if (systemRolesInRequest.length > 0) {
+        throw new TeamsServiceError(
+          403,
+          "System-level roles cannot be assigned to teams.",
+        );
       }
     }
 
@@ -760,17 +759,15 @@ export const teamsService = {
     }
 
     if (roleIds && roleIds.length > 0) {
-      const actorAuth = await permissionService.getAuthorizationContext(actorId);
-      if (!actorAuth.isSuperAdmin) {
-        const superAdminRole = await prisma.role.findUnique({
-          where: { name: "Super Admin" },
-        });
-        if (superAdminRole && roleIds.includes(superAdminRole.id)) {
-          throw new TeamsServiceError(
-            403,
-            "Only Super Admins can assign the Super Admin role to a team.",
-          );
-        }
+      const systemRolesInRequest = await prisma.role.findMany({
+        where: { id: { in: roleIds }, isSystem: true },
+        select: { name: true },
+      });
+      if (systemRolesInRequest.length > 0) {
+        throw new TeamsServiceError(
+          403,
+          "System-level roles cannot be assigned to teams.",
+        );
       }
     }
 
@@ -957,22 +954,16 @@ export const teamsService = {
       throw new TeamsServiceError(404, "Team not found");
     }
 
-    const actorAuth = await permissionService.getAuthorizationContext(actorId);
-    if (!actorAuth.isSuperAdmin) {
-      const superAdminRole = await prisma.role.findUnique({
-        where: { name: "Super Admin" },
+    if (roleIds.length > 0) {
+      const systemRolesInRequest = await prisma.role.findMany({
+        where: { id: { in: roleIds }, isSystem: true },
+        select: { name: true },
       });
-      if (superAdminRole) {
-        const currentlyHasSuperAdmin = await prisma.teamRole.findUnique({
-          where: { teamId_roleId: { teamId: id, roleId: superAdminRole.id } },
-        });
-        const wantsSuperAdmin = roleIds.includes(superAdminRole.id);
-        if (Boolean(currentlyHasSuperAdmin) !== wantsSuperAdmin) {
-          throw new TeamsServiceError(
-            403,
-            "Only Super Admins can assign or remove the Super Admin role on a team.",
-          );
-        }
+      if (systemRolesInRequest.length > 0) {
+        throw new TeamsServiceError(
+          403,
+          "System-level roles cannot be assigned to teams.",
+        );
       }
     }
 
@@ -1278,6 +1269,7 @@ export const teamsService = {
             name: data.name,
             email: data.email,
             emailVerified: true,
+            userType: "ADMIN_USER",
             phoneNumber: data.phoneNumber || null,
             department: data.department || null,
             post: data.post || null,

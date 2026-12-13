@@ -1,11 +1,11 @@
 import type { FastifyPluginAsync } from "fastify";
 import { prisma } from "@repo/database";
-import { requireAuth } from "../../middleware/auth";
+import { requireAdminPortalAuth } from "../../middleware/auth";
 import { logActivity } from "../../middleware/activity-logger";
 import { getVisibleActivityLogScope } from "../../middleware/team-rbac";
 
 export const activityLogsRoutes: FastifyPluginAsync = async (app) => {
-  app.addHook("preHandler", requireAuth);
+  app.addHook("preHandler", requireAdminPortalAuth);
 
   // 1. GET /api/activity-logs
   // - Super Admin: everyone's logs

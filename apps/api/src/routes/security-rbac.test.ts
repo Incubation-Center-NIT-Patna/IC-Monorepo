@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { describe, it, mock, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
@@ -6,13 +7,21 @@ import { auth } from "@repo/auth/server";
 import { FUNCTIONAL_MODULES, getPositionRank, getPositionRole, SystemRoles } from "@repo/rbac";
 import { rolesRoutes } from "./roles";
 import { teamsRoutes } from "./teams";
+import { usersRoutes } from "./users";
 import { dashboardRoutes } from "./dashboard";
+import { participantRoutes } from "./events/participant";
 import { activityLogsRoutes } from "./activity-logs";
 import { cmsRoutes } from "../modules/main-website/cms.routes";
 import { applicationRoutes } from "../modules/incubation/routes/applications";
+import { publicCandidateVerificationRoutes } from "../modules/incubation/routes/public-verification";
+import { inductionService } from "../modules/incubation/induction.service";
 import { systemSettingsRoutes } from "./settings";
 import { permissionService, roleService } from "../rbac";
+import { PrismaPermissionRepository } from "../repositories/prisma-permission.repository";
+import { mailer } from "../lib/mailer";
 import {
+  canDelegatePermission,
+  canRevokePermission,
   getVisibleActivityLogScope,
   hasTeamPermission,
   isSystemPrivileged,
@@ -32,8 +41,24 @@ function stubMethod<T extends Record<string, any>>(
   });
 }
 
-function mockSession(userId: string, opts: { banned?: boolean; name?: string } = {}) {
-  mock.method(auth.api, "getSession", async () => {
+function mockSession(
+  userId: string,
+  opts: {
+    banned?: boolean;
+    name?: string;
+    userType?: "ADMIN_USER" | "CANDIDATE" | "EVENT_PARTICIPANT";
+    missingDbUser?: boolean;
+  } = {},
+) {
+  const userType = opts.userType ?? "ADMIN_USER";
+  stubMethod(prisma.user, "findUnique", async () => {
+    if (opts.missingDbUser) return null;
+    return {
+      userType,
+      banned: Boolean(opts.banned),
+    };
+  });
+  stubMethod(auth.api, "getSession", async () => {
     if (opts.banned) {
       return {
         session: { id: "sess-banned", expiresAt: new Date(Date.now() + 60_000) },
@@ -42,6 +67,7 @@ function mockSession(userId: string, opts: { banned?: boolean; name?: string } =
           name: opts.name || "Banned User",
           email: `${userId}@nitp.ac.in`,
           banned: true,
+          userType,
         },
       } as any;
     }
@@ -52,6 +78,7 @@ function mockSession(userId: string, opts: { banned?: boolean; name?: string } =
         name: opts.name || userId,
         email: `${userId}@nitp.ac.in`,
         banned: false,
+        userType,
       },
     } as any;
   });
@@ -236,9 +263,9 @@ describe("RBAC, Multi-Team, Activity Isolation & Security Suite", () => {
     ]);
     stubMethod(prisma.teamMember, "findUnique", async (args: any) => {
       if (args.where.teamId_userId.teamId === "team-a") {
-        return { position: "Lead" } as any;
+        return { position: "Lead", positionRole: "LEAD" } as any;
       }
-      return { position: "Member" } as any;
+      return { position: "Member", positionRole: "MEMBER" } as any;
     });
     stubMethod(prisma.teamPermission, "findFirst", async (args: any) => {
       if (args.where.teamId === "team-a") return { permissionId: "perm-ind" } as any;
@@ -309,13 +336,13 @@ describe("RBAC, Multi-Team, Activity Isolation & Security Suite", () => {
     stubMethod(prisma.userRole, "findFirst", async () => null);
     stubMethod(prisma.teamMember, "findMany", async (args: any) => {
       if (args.where.userId === "colead-a") {
-        return [{ teamId: "team-a", position: "Co-Lead" }] as any;
+        return [{ teamId: "team-a", position: "Co-Lead", positionRole: "CO_LEAD" }] as any;
       }
       return [
-        { teamId: "team-a", userId: "lead-a", position: "Lead" },
-        { teamId: "team-a", userId: "colead-a", position: "Co-Lead" },
-        { teamId: "team-a", userId: "colead-a2", position: "Co-Lead" },
-        { teamId: "team-a", userId: "member-a1", position: "Member" },
+        { teamId: "team-a", userId: "lead-a", position: "Lead", positionRole: "LEAD" },
+        { teamId: "team-a", userId: "colead-a", position: "Co-Lead", positionRole: "CO_LEAD" },
+        { teamId: "team-a", userId: "colead-a2", position: "Co-Lead", positionRole: "CO_LEAD" },
+        { teamId: "team-a", userId: "member-a1", position: "Member", positionRole: "MEMBER" },
       ] as any;
     });
 
@@ -366,6 +393,499 @@ describe("RBAC, Multi-Team, Activity Isolation & Security Suite", () => {
     });
     assert.equal(invalidKeyRes.statusCode, 400);
 
+    await app.close();
+  });
+
+  it("12. Isolates global AuthorizationContext from team roles and permissions", async () => {
+    const repo = new PrismaPermissionRepository(prisma);
+    // Only direct UserRole is queried; even if user has no global roles, team perms cannot leak
+    stubMethod(prisma.userRole, "findMany", async () => [
+      {
+        role: {
+          name: "Member",
+          isSystem: true,
+          permissions: [],
+        },
+      },
+    ]);
+
+    const ctx = await repo.getAuthorizationContext("user-with-team-only");
+    assert.equal(ctx.isSuperAdmin, false);
+    assert.equal(ctx.permissions.length, 0);
+
+    // Non-system role named "Super Admin" cannot grant isSuperAdmin
+    stubMethod(prisma.userRole, "findMany", async () => [
+      {
+        role: {
+          name: "Super Admin",
+          isSystem: false,
+          permissions: [],
+        },
+      },
+    ]);
+    const fakeCtx = await repo.getAuthorizationContext("user-with-fake-role");
+    assert.equal(fakeCtx.isSuperAdmin, false);
+  });
+
+  it("13. Blocks Lead and Co-Lead from delegating or revoking permissions", async () => {
+    stubMethod(prisma.userRole, "findFirst", async () => null);
+    const delCheck = await canDelegatePermission(
+      "lead-a",
+      "team-a",
+      "cms_notices",
+      { canView: true, canCreate: false, canUpdate: false, canDelete: false },
+      "member-a1",
+    );
+    assert.equal(delCheck.allowed, false);
+
+    const revCheck = await canRevokePermission("lead-a", "team-a", "member-a1");
+    assert.equal(revCheck.allowed, false);
+
+    mockSession("lead-a");
+    stubMethod(roleService, "getUserRoles", async () => [
+      { id: "role-member", name: "Member", description: "", isSystem: true },
+    ]);
+
+    const app = Fastify();
+    await app.register(teamsRoutes, { prefix: "/api/teams" });
+
+    const putPermRes = await app.inject({
+      method: "PUT",
+      url: "/api/teams/team-a/member-permissions/member-a1",
+      payload: { permissions: [{ resource: "cms_notices", canView: true }] },
+    });
+    assert.equal(putPermRes.statusCode, 403);
+
+    const delegateRes = await app.inject({
+      method: "POST",
+      url: "/api/teams/team-a/member-permissions/member-a1/delegate",
+      payload: { resource: "cms_notices", canView: true },
+    });
+    assert.equal(delegateRes.statusCode, 403);
+
+    await app.close();
+  });
+
+  it("14. Rejects cross-team interview round and cross-team interviewer assignments", async () => {
+    stubMethod(permissionService, "getAuthorizationContext", async () => ({
+      userId: "super-admin-1",
+      isSuperAdmin: true,
+      permissions: [],
+    }));
+
+    // Round belongs to team-b while application belongs to team-a
+    stubMethod(prisma.application, "findUnique", async () => ({
+      id: "app-a",
+      teamId: "team-a",
+      student: null,
+      candidate: { name: "Candidate A" },
+    }) as any);
+    stubMethod(prisma.interviewRound, "findUnique", async () => ({
+      id: "round-b",
+      teamId: "team-b",
+      roundName: "Round B",
+    }) as any);
+    stubMethod(prisma.user, "findUnique", async () => ({
+      id: "int-1",
+      name: "Interviewer",
+      email: "int@nitp.ac.in",
+      banned: false,
+    }) as any);
+
+    await assert.rejects(
+      () =>
+        inductionService.assignInterviewer(
+          { applicationId: "app-a", roundId: "round-b", interviewerId: "int-1" },
+          "super-admin-1",
+        ),
+      /does not belong to the application's team/,
+    );
+
+    // Same team round, but interviewer is NOT a member of team-a
+    stubMethod(prisma.interviewRound, "findUnique", async () => ({
+      id: "round-a",
+      teamId: "team-a",
+      roundName: "Round A",
+    }) as any);
+    stubMethod(prisma.teamMember, "findUnique", async () => null);
+
+    await assert.rejects(
+      () =>
+        inductionService.assignInterviewer(
+          { applicationId: "app-a", roundId: "round-a", interviewerId: "outsider-1" },
+          "super-admin-1",
+        ),
+      /not an active member of the application's team/,
+    );
+  });
+
+  it("15. Candidate conversion hides raw token, handles email failure, and verifies atomically", async () => {
+    const rawToken = crypto.randomBytes(32).toString("hex");
+    const validHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+    let storedUserVerified = false;
+    let storedHash: string | null = validHash;
+    let storedVerifiedAt: Date | null = null;
+
+    stubMethod(prisma, "$transaction", async (fn: any) => {
+      const tx = {
+        candidate: {
+          findUnique: async (args: any) =>
+            args.where.claimTokenHash === storedHash
+              ? {
+                  id: "cand-1",
+                  email: "cand@nitp.ac.in",
+                  claimTokenHash: storedHash,
+                  claimTokenExpiresAt: new Date(Date.now() + 60_000),
+                  emailVerifiedAt: storedVerifiedAt,
+                  linkedUser: {
+                    id: "user-cand-1",
+                    email: "cand@nitp.ac.in",
+                    banned: false,
+                    emailVerified: storedUserVerified,
+                  },
+                }
+              : null,
+          updateMany: async () => {
+            if (!storedHash || storedVerifiedAt) return { count: 0 };
+            storedHash = null;
+            storedVerifiedAt = new Date();
+            return { count: 1 };
+          },
+        },
+        user: {
+          update: async () => {
+            storedUserVerified = true;
+            return { id: "user-cand-1", emailVerified: true };
+          },
+        },
+      };
+      return fn(tx);
+    });
+
+    const app = Fastify();
+    await app.register(publicCandidateVerificationRoutes, { prefix: "/api/public" });
+
+    // Valid token verifies and consumes token
+    const okRes = await app.inject({
+      method: "POST",
+      url: "/api/public/candidate-verification/verify",
+      payload: { token: rawToken },
+    });
+    assert.equal(okRes.statusCode, 200);
+    assert.equal(storedUserVerified, true);
+    assert.equal(storedHash, null);
+
+    // Reusing consumed token fails
+    const reuseRes = await app.inject({
+      method: "POST",
+      url: "/api/public/candidate-verification/verify",
+      payload: { token: rawToken },
+    });
+    assert.equal(reuseRes.statusCode, 400);
+
+    // Resend returns generic non-enumerating 200 even when SMTP is not configured
+    stubMethod(prisma.candidate, "findFirst", async () => null);
+    stubMethod(mailer, "isConfigured", () => false);
+    const resendRes = await app.inject({
+      method: "POST",
+      url: "/api/public/candidate-verification/resend",
+      payload: { email: "unknown@nitp.ac.in" },
+    });
+    assert.equal(resendRes.statusCode, 200);
+
+    await app.close();
+  });
+
+  it("16. Better Auth session.create.before enforces userType === ADMIN_USER for Admin Portal", async () => {
+    const hook = (auth as any).options?.databaseHooks?.session?.create?.before;
+    assert.ok(typeof hook === "function", "session.create.before hook must exist");
+
+    const adminCtx = { headers: new Headers({ origin: "http://localhost:3000" }) };
+
+    // 1. Verified ADMIN_USER with permitted @nitp.ac.in email succeeds
+    stubMethod(prisma.user, "findUnique", async () => ({
+      id: "u-admin",
+      email: "admin@nitp.ac.in",
+      emailVerified: true,
+      banned: false,
+      userType: "ADMIN_USER",
+    }));
+    await assert.doesNotReject(() => hook({ userId: "u-admin" }, adminCtx));
+
+    // 2. Unverified ADMIN_USER is rejected
+    stubMethod(prisma.user, "findUnique", async () => ({
+      id: "u-admin-unverified",
+      email: "admin2@nitp.ac.in",
+      emailVerified: false,
+      banned: false,
+      userType: "ADMIN_USER",
+    }));
+    await assert.rejects(() => hook({ userId: "u-admin-unverified" }, adminCtx));
+
+    // 3. Verified CANDIDATE with @nitp.ac.in email is rejected
+    stubMethod(prisma.user, "findUnique", async () => ({
+      id: "u-cand-nitp",
+      email: "cand@nitp.ac.in",
+      emailVerified: true,
+      banned: false,
+      userType: "CANDIDATE",
+    }));
+    await assert.rejects(() => hook({ userId: "u-cand-nitp" }, adminCtx));
+
+    // 4. Verified CANDIDATE with external email is rejected
+    stubMethod(prisma.user, "findUnique", async () => ({
+      id: "u-cand-ext",
+      email: "cand@gmail.com",
+      emailVerified: true,
+      banned: false,
+      userType: "CANDIDATE",
+    }));
+    await assert.rejects(() => hook({ userId: "u-cand-ext" }, adminCtx));
+
+    // 5. Verified EVENT_PARTICIPANT is rejected from Admin Portal
+    stubMethod(prisma.user, "findUnique", async () => ({
+      id: "u-part",
+      email: "part@nitp.ac.in",
+      emailVerified: true,
+      banned: false,
+      userType: "EVENT_PARTICIPANT",
+    }));
+    await assert.rejects(() => hook({ userId: "u-part" }, adminCtx));
+  });
+
+  it("17. Admin Portal middleware rejects CANDIDATE and EVENT_PARTICIPANT sessions with 403 while Events Portal keeps working", async () => {
+    const app = Fastify();
+    await app.register(dashboardRoutes, { prefix: "/api/dashboard" });
+    await app.register(usersRoutes, { prefix: "/api/users" });
+    await app.register(applicationRoutes, { prefix: "/api/induction" });
+    await app.register(participantRoutes, { prefix: "/api/events/participant" });
+
+    // Missing DB user is rejected (401) even if session claims ADMIN_USER
+    mockSession("ghost-admin", { userType: "ADMIN_USER", missingDbUser: true });
+    const ghostRes = await app.inject({ method: "GET", url: "/api/dashboard/stats" });
+    assert.equal(ghostRes.statusCode, 401);
+
+    // Candidate session rejected on /api/dashboard/stats, /api/users/me, /api/induction/applications
+    mockSession("cand-1", { userType: "CANDIDATE" });
+    stubMethod(prisma.user, "findUnique", async () => ({
+      userType: "CANDIDATE",
+      banned: false,
+    }));
+
+    const dashCand = await app.inject({ method: "GET", url: "/api/dashboard/stats" });
+    assert.equal(dashCand.statusCode, 403);
+
+    const meCand = await app.inject({ method: "GET", url: "/api/users/me" });
+    assert.equal(meCand.statusCode, 403);
+
+    const indCand = await app.inject({ method: "GET", url: "/api/induction/applications" });
+    assert.equal(indCand.statusCode, 403);
+
+    // Event participant rejected on Admin Portal APIs
+    mockSession("part-1", { userType: "EVENT_PARTICIPANT" });
+    stubMethod(prisma.user, "findUnique", async () => ({
+      userType: "EVENT_PARTICIPANT",
+      banned: false,
+    }));
+
+    const dashPart = await app.inject({ method: "GET", url: "/api/dashboard/stats" });
+    assert.equal(dashPart.statusCode, 403);
+
+    const mePart = await app.inject({ method: "GET", url: "/api/users/me" });
+    assert.equal(mePart.statusCode, 403);
+
+    // Events Portal participant route remains functional for EVENT_PARTICIPANT
+    stubMethod(prisma.eventParticipant, "findUnique", async () => ({
+      id: "ep-1",
+      eventId: "evt-1",
+      userId: "part-1",
+      role: "PARTICIPANT",
+    }));
+    const eventsPart = await app.inject({
+      method: "GET",
+      url: "/api/events/participant/evt-1/me",
+    });
+    assert.equal(eventsPart.statusCode, 200);
+
+    await app.close();
+  });
+
+  it("18. Candidate creation creates CANDIDATE with no Member role, verification does not grant Admin role, and Super Admin promotion is explicit", async () => {
+    let createdUserData: any = null;
+    let userRoleCreated = false;
+
+    stubMethod(prisma.application, "findUnique", async () => ({
+      id: "app-cand-2",
+      currentStatus: "ACCEPTED",
+      teamId: "team-a",
+      studentId: null,
+      candidate: {
+        id: "cand-2",
+        name: "Candidate Two",
+        email: "cand2@nitp.ac.in",
+        phone: "9876543210",
+        branch: "CSE",
+        linkedUserId: null,
+      },
+      student: null,
+      team: { id: "team-a", name: "Tech" },
+    }));
+    stubMethod(mailer, "sendCandidateVerificationEmail", async () => {});
+
+    stubMethod(prisma, "$transaction", async (fn: any) => {
+      const tx = {
+        user: {
+          findFirst: async () => null,
+          create: async ({ data }: any) => {
+            createdUserData = data;
+            return { ...data };
+          },
+        },
+        role: {
+          findUnique: async () => ({ id: "role-member", name: "Member" }),
+        },
+        userRole: {
+          findMany: async () => [],
+          create: async () => {
+            userRoleCreated = true;
+            return {};
+          },
+        },
+        candidate: {
+          updateMany: async () => ({ count: 1 }),
+        },
+        application: {
+          update: async () => ({}),
+        },
+        teamMember: {
+          findFirst: async () => null,
+        },
+        systemActivityLog: {
+          create: async () => ({}),
+        },
+      };
+      return fn(tx);
+    });
+
+    await inductionService.createUserFromCandidate("app-cand-2", {
+      id: "super-admin-1",
+      name: "Super Admin",
+    });
+    assert.equal(createdUserData.userType, "CANDIDATE");
+    assert.equal(createdUserData.emailVerified, false);
+    assert.equal(userRoleCreated, false);
+
+    // Explicit promotion requires emailVerified and @nitp.ac.in
+    let promotedUserType: string | null = null;
+    let promotedRoleAssigned = false;
+    stubMethod(prisma, "$transaction", async (fn: any) => {
+      const tx = {
+        candidate: {
+          findUnique: async () => ({
+            id: "cand-2",
+            applications: [{ teamId: "team-a" }],
+            linkedUser: {
+              id: "user-cand-2",
+              email: "cand2@nitp.ac.in",
+              name: "Candidate Two",
+              emailVerified: true,
+              userType: "CANDIDATE",
+              banned: false,
+            },
+          }),
+        },
+        user: {
+          update: async ({ data }: any) => {
+            promotedUserType = data.userType;
+            return { id: "user-cand-2", email: "cand2@nitp.ac.in", name: "Candidate Two", emailVerified: true, userType: data.userType };
+          },
+        },
+        role: {
+          findUnique: async () => ({ id: "role-member", name: "Member" }),
+        },
+        userRole: {
+          findMany: async () => [],
+          upsert: async () => {
+            promotedRoleAssigned = true;
+            return {};
+          },
+        },
+        teamMember: { findFirst: async () => null },
+        systemActivityLog: { create: async () => ({}) },
+      };
+      return fn(tx);
+    });
+
+    const promoted = await inductionService.promoteCandidateToAdminUser("cand-2", {
+      id: "super-admin-1",
+      name: "Super Admin",
+    });
+    assert.equal(promoted.userType, "ADMIN_USER");
+    assert.equal(promotedUserType, "ADMIN_USER");
+    assert.equal(promotedRoleAssigned, true);
+
+    // Unverified candidate cannot be promoted
+    stubMethod(prisma, "$transaction", async (fn: any) =>
+      fn({
+        candidate: {
+          findUnique: async () => ({
+            id: "cand-unverified",
+            applications: [],
+            linkedUser: {
+              id: "u-unv",
+              email: "unv@nitp.ac.in",
+              name: "Unverified",
+              emailVerified: false,
+              userType: "CANDIDATE",
+              banned: false,
+            },
+          }),
+        },
+      }),
+    );
+    await assert.rejects(
+      () => inductionService.promoteCandidateToAdminUser("cand-unverified", { id: "super-admin-1", name: "Super Admin" }),
+      /verify their email/i,
+    );
+
+    // External email candidate cannot be promoted to Admin Portal
+    stubMethod(prisma, "$transaction", async (fn: any) =>
+      fn({
+        candidate: {
+          findUnique: async () => ({
+            id: "cand-ext",
+            applications: [],
+            linkedUser: {
+              id: "u-ext",
+              email: "cand@gmail.com",
+              name: "External",
+              emailVerified: true,
+              userType: "CANDIDATE",
+              banned: false,
+            },
+          }),
+        },
+      }),
+    );
+    await assert.rejects(
+      () => inductionService.promoteCandidateToAdminUser("cand-ext", { id: "super-admin-1", name: "Super Admin" }),
+      /not eligible/i,
+    );
+
+    // Non-Super-Admin cannot invoke POST /api/induction/candidates/:id/promote-member (403)
+    const app = Fastify();
+    await app.register(applicationRoutes, { prefix: "/api/induction" });
+    mockSession("lead-1", { userType: "ADMIN_USER" });
+    stubMethod(permissionService, "getAuthorizationContext", async () => ({
+      userId: "lead-1",
+      isSuperAdmin: false,
+      permissions: [],
+    }));
+    const unauthPromoRes = await app.inject({
+      method: "POST",
+      url: "/api/induction/candidates/cand-2/promote-member",
+    });
+    assert.equal(unauthPromoRes.statusCode, 403);
     await app.close();
   });
 });

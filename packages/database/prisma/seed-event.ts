@@ -12,6 +12,7 @@ async function main() {
       email: "participant@nitp.ac.in",
       name: "Test Participant",
       emailVerified: true,
+      userType: "EVENT_PARTICIPANT",
     },
     update: {
       email: "participant@nitp.ac.in",

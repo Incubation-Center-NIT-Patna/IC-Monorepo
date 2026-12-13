@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { InductionPermissions, type PermissionDefinition } from "@repo/rbac";
 import { prisma } from "@repo/database";
-import { requireAuth } from "../../../middleware/auth";
+import { requireAdminPortalAuth } from "../../../middleware/auth";
 import { requireAdmin } from "../../../middleware/adminAuth";
 import { authorize } from "../../../middleware/rbac";
 import { getTeamIdsWithPermission } from "../../../middleware/team-rbac";
@@ -31,7 +31,7 @@ async function resolvePermittedInductionTeamIds(
 }
 
 export const applicationRoutes: FastifyPluginAsync = async (app) => {
-  app.addHook("preHandler", requireAuth);
+  app.addHook("preHandler", requireAdminPortalAuth);
 
   // 1. GET /api/induction/statistics
   app.get(
@@ -206,6 +206,34 @@ export const applicationRoutes: FastifyPluginAsync = async (app) => {
         return reply.status(status).send({
           success: false,
           error: err.message || "Failed to create user account from candidate",
+        });
+      }
+    },
+  );
+
+  // 6. POST /api/induction/candidates/:id/promote-member
+  // Explicit Super-Admin-only promotion of a verified candidate to ADMIN_USER + Member role
+  app.post(
+    "/candidates/:id/promote-member",
+    {
+      preHandler: [requireAdmin],
+    },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const actor = (request as any).user;
+
+      try {
+        const user = await inductionService.promoteCandidateToAdminUser(id, actor);
+        return reply.status(200).send({
+          success: true,
+          message: "Verified candidate promoted to Admin Portal Member.",
+          user,
+        });
+      } catch (err: any) {
+        const status = err?.statusCode || 400;
+        return reply.status(status).send({
+          success: false,
+          error: err.message || "Failed to promote candidate",
         });
       }
     },

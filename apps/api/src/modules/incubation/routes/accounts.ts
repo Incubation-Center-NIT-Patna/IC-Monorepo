@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync } from "fastify";
 import { InductionPermissions } from "@repo/rbac";
-import { requireAuth } from "../../../middleware/auth";
+import { requireAdminPortalAuth } from "../../../middleware/auth";
 import { authorize } from "../../../middleware/rbac";
 import { inductionService } from "../induction.service";
 import {
@@ -9,7 +9,7 @@ import {
 } from "./schemas";
 
 export const accountRoutes: FastifyPluginAsync = async (app) => {
-  app.addHook("preHandler", requireAuth);
+  app.addHook("preHandler", requireAdminPortalAuth);
 
   // 1. GET /api/induction/accounts
   app.get(

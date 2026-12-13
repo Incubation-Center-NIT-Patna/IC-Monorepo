@@ -24,6 +24,7 @@ export async function hasSystemRole(userId: string, roleNames: string[]): Promis
     where: {
       userId,
       role: {
+        isSystem: true,
         OR: roleNames.map((name) => ({
           name: { equals: name.trim(), mode: "insensitive" as const },
         })),
@@ -71,15 +72,14 @@ export async function hasTeamPermission(
 
   const membership = await prisma.teamMember.findUnique({
     where: { teamId_userId: { teamId, userId } },
-    select: { position: true },
+    select: { positionRole: true },
   });
   if (!membership) return false;
 
   const now = new Date();
-  const rank = getPositionRank(membership.position);
 
-  // Leads automatically inherit full CRUD for resources assigned to their Team
-  if (rank >= 3) {
+  // Only canonical LEAD positionRole automatically inherits full CRUD for resources assigned to their Team
+  if (membership.positionRole === "LEAD") {
     const normAction = action === "view" ? "read" : action;
     const teamPerm = await prisma.teamPermission.findFirst({
       where: {
@@ -271,110 +271,23 @@ export async function canManageTeamMember(
 export async function canDelegatePermission(
   actorId: string,
   teamId: string,
-  resource: string,
-  requested: CrudFlags,
+  _resource: string,
+  _requested: CrudFlags,
   targetUserId: string,
 ): Promise<{ allowed: boolean; reason?: string }> {
-  // Rule 6: Users cannot grant permissions to themselves (except privileged system roles)
-  const actorPrivileged = await isSystemPrivileged(actorId);
-  if (actorPrivileged) {
-    return { allowed: true };
-  }
-
-  if (actorId === targetUserId) {
-    return { allowed: false, reason: "Users cannot grant or delegate permissions to themselves." };
-  }
-
-  // Rule: Ordinary team admins cannot modify Super Admin or Developer
-  if (await isSystemPrivileged(targetUserId)) {
-    return { allowed: false, reason: "Cannot modify Super Admin or Developer privileges." };
-  }
-
-  // Rule 4: Must belong to the same team
-  const [actorMembership, targetMembership] = await Promise.all([
-    prisma.teamMember.findUnique({ where: { teamId_userId: { teamId, userId: actorId } } }),
-    prisma.teamMember.findUnique({ where: { teamId_userId: { teamId, userId: targetUserId } } }),
-  ]);
-
-  if (!actorMembership) {
-    return { allowed: false, reason: "Forbidden: You are not a member of this team." };
-  }
-  if (!targetMembership) {
-    return { allowed: false, reason: "Target user is not a member of this team." };
-  }
-
-  const actorRank = getPositionRank(actorMembership.position);
-  const targetRank = getPositionRank(targetMembership.position);
-
-  if (actorRank < 2) {
-    return { allowed: false, reason: "Members cannot assign or delegate permissions." };
-  }
-
-  // Rule 3: Co-Lead cannot modify Lead (or equal rank) permissions
-  if (actorRank <= targetRank) {
+  if (!(await isSystemPrivileged(actorId))) {
     return {
       allowed: false,
-      reason: "Cannot modify permissions of a member with equal or higher team position.",
+      reason: "Forbidden: Only Super Admin can assign or delegate team permissions.",
     };
   }
 
-  // Rule 2: Co-Lead must have explicit delegation authority on this resource
-  if (actorRank === 2) {
-    const now = new Date();
-    const direct = await prisma.teamMemberPermission.findUnique({
-      where: { teamId_userId_resource: { teamId, userId: actorId, resource } },
-    });
-    const delegated = await prisma.permissionDelegation.findFirst({
-      where: {
-        teamId,
-        toUserId: actorId,
-        resource,
-        canDelegate: true,
-        revokedAt: null,
-        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-      },
-    });
-
-    const hasAuthority =
-      (direct && direct.canDelegate && (!direct.expiresAt || direct.expiresAt > now)) ||
-      Boolean(delegated);
-
-    if (!hasAuthority) {
-      return {
-        allowed: false,
-        reason: `Co-Lead does not have delegation authority for "${resource}".`,
-      };
-    }
-  }
-
-  // Rule 1 & Rule 8: Actor must possess every operation being granted
-  const opsToCheck: Array<{ flag: boolean | undefined; action: string }> = [
-    { flag: requested.canView, action: "view" },
-    { flag: requested.canCreate, action: "create" },
-    { flag: requested.canUpdate, action: "update" },
-    { flag: requested.canDelete, action: "delete" },
-  ];
-
-  for (const op of opsToCheck) {
-    if (op.flag) {
-      const possesses = await hasTeamPermission(actorId, teamId, resource, op.action);
-      if (!possesses) {
-        return {
-          allowed: false,
-          reason: `Cannot grant "${resource}.${op.action}" because you do not possess this permission.`,
-        };
-      }
-    }
-  }
-
-  for (const exc of requested.exceptionalActions || []) {
-    const possesses = await hasTeamPermission(actorId, teamId, resource, exc);
-    if (!possesses) {
-      return {
-        allowed: false,
-        reason: `Cannot grant exceptional permission "${resource}.${exc}" because you do not possess it.`,
-      };
-    }
+  const targetMembership = await prisma.teamMember.findUnique({
+    where: { teamId_userId: { teamId, userId: targetUserId } },
+    select: { userId: true },
+  });
+  if (!targetMembership) {
+    return { allowed: false, reason: "Target user is not a member of this team." };
   }
 
   return { allowed: true };
@@ -382,40 +295,17 @@ export async function canDelegatePermission(
 
 /**
  * Checks whether `actorId` can revoke permissions from `targetUserId` in `teamId`.
+ * Restricted exclusively to Super Admin.
  */
 export async function canRevokePermission(
   actorId: string,
-  teamId: string,
-  targetUserId: string,
+  _teamId: string,
+  _targetUserId: string,
 ): Promise<{ allowed: boolean; reason?: string }> {
-  if (await isSystemPrivileged(actorId)) {
-    return { allowed: true };
-  }
-
-  if (actorId === targetUserId) {
-    return { allowed: false, reason: "Users cannot revoke their own permissions." };
-  }
-
-  if (await isSystemPrivileged(targetUserId)) {
-    return { allowed: false, reason: "Cannot revoke Super Admin or Developer privileges." };
-  }
-
-  const [actorMembership, targetMembership] = await Promise.all([
-    prisma.teamMember.findUnique({ where: { teamId_userId: { teamId, userId: actorId } } }),
-    prisma.teamMember.findUnique({ where: { teamId_userId: { teamId, userId: targetUserId } } }),
-  ]);
-
-  if (!actorMembership) {
-    return { allowed: false, reason: "Forbidden: You are not a member of this team." };
-  }
-
-  const actorRank = getPositionRank(actorMembership.position);
-  const targetRank = targetMembership ? getPositionRank(targetMembership.position) : 1;
-
-  if (actorRank < 2 || actorRank <= targetRank) {
+  if (!(await isSystemPrivileged(actorId))) {
     return {
       allowed: false,
-      reason: "Insufficient team rank to revoke permissions for this member.",
+      reason: "Forbidden: Only Super Admin can revoke team permissions.",
     };
   }
 
@@ -459,13 +349,13 @@ export async function getEffectiveMemberPermissions(userId: string, teamId: stri
     }),
   ]);
 
-  const rank = membership ? getPositionRank(membership.position) : 0;
+  const isLead = membership?.positionRole === "LEAD";
 
   return RESOURCE_MODULES.map((mod) => {
     const direct = directPerms.find((p) => p.resource === mod.id);
     const activeDelegations = delegations.filter((d) => d.resource === mod.id);
     const teamHasModule =
-      rank >= 3 && teamPerms.some((tp) => tp.permission.resource === mod.id);
+      isLead && teamPerms.some((tp) => tp.permission.resource === mod.id);
 
     const canView =
       privileged ||
@@ -487,11 +377,7 @@ export async function getEffectiveMemberPermissions(userId: string, teamId: stri
       teamHasModule ||
       Boolean(direct?.canDelete) ||
       activeDelegations.some((d) => d.canDelete);
-    const canDelegate =
-      privileged ||
-      rank >= 3 ||
-      Boolean(direct?.canDelegate) ||
-      activeDelegations.some((d) => d.canDelegate);
+    const canDelegate = privileged;
 
     const exceptionalSet = new Set<string>(direct?.exceptionalActions || []);
     for (const d of activeDelegations) {
@@ -553,14 +439,17 @@ export async function getVisibleActivityLogScope(
 
   const memberships = await prisma.teamMember.findMany({
     where: teamIdFilter ? { userId, teamId: teamIdFilter } : { userId },
-    select: { teamId: true, position: true },
+    select: { teamId: true, positionRole: true },
   });
 
   const allowedUserIds = new Set<string>([userId]);
   let highestRank = 1;
 
+  const roleToRank = (role: "LEAD" | "CO_LEAD" | "MEMBER") =>
+    role === "LEAD" ? 3 : role === "CO_LEAD" ? 2 : 1;
+
   const leadershipTeams = memberships
-    .map((m) => ({ teamId: m.teamId, rank: getPositionRank(m.position) }))
+    .map((m) => ({ teamId: m.teamId, rank: roleToRank(m.positionRole) }))
     .filter((m) => {
       if (m.rank > highestRank) highestRank = m.rank;
       return m.rank >= 2;
@@ -571,7 +460,7 @@ export async function getVisibleActivityLogScope(
   if (leadershipTeams.length > 0) {
     const allMembers = await prisma.teamMember.findMany({
       where: { teamId: { in: leadershipTeams.map((t) => t.teamId) } },
-      select: { teamId: true, userId: true, position: true },
+      select: { teamId: true, userId: true, positionRole: true },
     });
 
     for (const actorTeam of leadershipTeams) {
@@ -580,7 +469,7 @@ export async function getVisibleActivityLogScope(
       for (const member of allMembers) {
         if (
           member.teamId === actorTeam.teamId &&
-          getPositionRank(member.position) <= maxVisibleRank
+          roleToRank(member.positionRole) <= maxVisibleRank
         ) {
           visibleInTeam.add(member.userId);
           allowedUserIds.add(member.userId);

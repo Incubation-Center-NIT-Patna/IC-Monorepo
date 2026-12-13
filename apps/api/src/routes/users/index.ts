@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getPositionRole, UserPermissions } from "@repo/rbac";
 import { prisma } from "@repo/database";
 import { isAllowedGoogleEmail } from "@repo/auth/server";
-import { requireAuth } from "../../middleware/auth";
+import { requireAdminPortalAuth } from "../../middleware/auth";
 import { requireAdmin } from "../../middleware/adminAuth";
 import { authorize } from "../../middleware/rbac";
 import { getRequestAuthContext, permissionService, roleService } from "../../rbac";
@@ -67,7 +67,7 @@ const listUsersSchema = z.object({
 
 export async function usersRoutes(app: FastifyInstance) {
   // GET /api/users/me - current user + roles + teams (no permission check, auth only)
-  app.get("/me", { preHandler: [requireAuth] }, async (request, reply) => {
+  app.get("/me", { preHandler: [requireAdminPortalAuth] }, async (request, reply) => {
     const sessionUser = (request as any).user;
     const [freshUser, roles, authorization] = await Promise.all([
       prisma.user.findUnique({
@@ -214,11 +214,11 @@ export async function usersRoutes(app: FastifyInstance) {
     });
   };
 
-  app.put("/me", { preHandler: [requireAuth] }, handleUpdateMe);
-  app.patch("/me", { preHandler: [requireAuth] }, handleUpdateMe);
+  app.put("/me", { preHandler: [requireAdminPortalAuth] }, handleUpdateMe);
+  app.patch("/me", { preHandler: [requireAdminPortalAuth] }, handleUpdateMe);
 
   // GET /api/users/me/roles - roles only (used by admin login for role check)
-  app.get("/me/roles", { preHandler: [requireAuth] }, async (request, reply) => {
+  app.get("/me/roles", { preHandler: [requireAdminPortalAuth] }, async (request, reply) => {
     const user = (request as any).user;
     const [roles, authorization] = await Promise.all([
       roleService.getUserRoles(user.id),
@@ -230,7 +230,7 @@ export async function usersRoutes(app: FastifyInstance) {
   // GET /api/users/me/sessions - list current user's active sessions
   app.get(
     "/me/sessions",
-    { preHandler: [requireAuth] },
+    { preHandler: [requireAdminPortalAuth] },
     async (request, reply) => {
       const user = (request as any).user;
       const currentSession = (request as any).session;
@@ -258,7 +258,7 @@ export async function usersRoutes(app: FastifyInstance) {
   // DELETE /api/users/me/sessions/others - revoke all sessions except current
   app.delete(
     "/me/sessions/others",
-    { preHandler: [requireAuth] },
+    { preHandler: [requireAdminPortalAuth] },
     async (request, reply) => {
       const user = (request as any).user;
       const currentSession = (request as any).session;
@@ -277,7 +277,7 @@ export async function usersRoutes(app: FastifyInstance) {
   // DELETE /api/users/me/sessions/:sessionId - revoke a specific session
   app.delete(
     "/me/sessions/:sessionId",
-    { preHandler: [requireAuth] },
+    { preHandler: [requireAdminPortalAuth] },
     async (request, reply) => {
       const user = (request as any).user;
       const { sessionId } = request.params as { sessionId: string };
@@ -300,7 +300,7 @@ export async function usersRoutes(app: FastifyInstance) {
   app.post(
     "/",
     {
-      preHandler: [requireAuth, requireAdmin],
+      preHandler: [requireAdminPortalAuth, requireAdmin],
     },
     async (request, reply) => {
       const actor = (request as any).user;
@@ -342,6 +342,7 @@ export async function usersRoutes(app: FastifyInstance) {
           email,
           phoneNumber: phoneNumber ?? null,
           emailVerified: true,
+          userType: "ADMIN_USER",
         },
         select: {
           id: true,
@@ -421,7 +422,7 @@ export async function usersRoutes(app: FastifyInstance) {
     "/",
     {
       preHandler: [
-        requireAuth,
+        requireAdminPortalAuth,
         requireAdmin,
       ],
     },
@@ -544,7 +545,7 @@ export async function usersRoutes(app: FastifyInstance) {
     "/:id",
     {
       preHandler: [
-        requireAuth,
+        requireAdminPortalAuth,
         requireAdmin,
       ],
     },
@@ -610,7 +611,7 @@ export async function usersRoutes(app: FastifyInstance) {
     "/:id",
     {
       preHandler: [
-        requireAuth,
+        requireAdminPortalAuth,
         requireAdmin,
       ],
     },
@@ -802,7 +803,7 @@ export async function usersRoutes(app: FastifyInstance) {
     "/:id",
     {
       preHandler: [
-        requireAuth,
+        requireAdminPortalAuth,
         requireAdmin,
       ],
     },
@@ -879,7 +880,7 @@ export async function usersRoutes(app: FastifyInstance) {
     "/:id/ban",
     {
       preHandler: [
-        requireAuth,
+        requireAdminPortalAuth,
         requireAdmin,
       ],
     },
@@ -968,7 +969,7 @@ export async function usersRoutes(app: FastifyInstance) {
     "/:id/ban",
     {
       preHandler: [
-        requireAuth,
+        requireAdminPortalAuth,
         requireAdmin,
       ],
     },
@@ -1012,7 +1013,7 @@ export async function usersRoutes(app: FastifyInstance) {
     "/:id/sessions/:sessionId",
     {
       preHandler: [
-        requireAuth,
+        requireAdminPortalAuth,
         authorize({ permission: UserPermissions.UPDATE_ANY }),
       ],
     },
@@ -1041,7 +1042,7 @@ export async function usersRoutes(app: FastifyInstance) {
     "/:id/sessions",
     {
       preHandler: [
-        requireAuth,
+        requireAdminPortalAuth,
         authorize({ permission: UserPermissions.UPDATE_ANY }),
       ],
     },

@@ -30,6 +30,7 @@ export async function seedSuperAdmin(prisma: PrismaClient): Promise<void> {
         email,
         name,
         emailVerified: true,
+        userType: "ADMIN_USER",
       },
     });
     console.log("   ✓ Created passwordless Super Admin user");

@@ -1,12 +1,36 @@
+import crypto from "node:crypto";
 import { prisma } from "@repo/database";
 import type { Prisma, ApplicationStatus } from "@repo/database";
+import { isAllowedGoogleEmail } from "@repo/auth/server";
+import { InductionPermissions } from "@repo/rbac";
+import { env } from "../../env";
+import { mailer } from "../../lib/mailer";
 import { resolveUserRole } from "../../middleware/activity-logger";
+import { hasTeamPermission } from "../../middleware/team-rbac";
+import { permissionService } from "../../rbac";
+
+const CANDIDATE_CLAIM_TTL_HOURS = 48;
+
+function generateClaimToken(): { rawToken: string; tokenHash: string; expiresAt: Date } {
+  const rawToken = crypto.randomBytes(32).toString("hex");
+  const tokenHash = hashClaimToken(rawToken);
+  const expiresAt = new Date(Date.now() + CANDIDATE_CLAIM_TTL_HOURS * 60 * 60 * 1000);
+  return { rawToken, tokenHash, expiresAt };
+}
+
+function hashClaimToken(rawToken: string): string {
+  return crypto.createHash("sha256").update(rawToken).digest("hex");
+}
 
 export class InductionService {
   private async recordActivity(
     params: {
       actorId: string;
       actorName?: string | null;
+      teamId?: string | null;
+      resource?: string | null;
+      targetEntity?: string | null;
+      targetId?: string | null;
       action: string;
       category: string;
       type: string;
@@ -15,8 +39,16 @@ export class InductionService {
     },
     db: Prisma.TransactionClient | typeof prisma = prisma,
   ) {
+    const detailsTeamId =
+      params.details && typeof params.details === "object" && !Array.isArray(params.details)
+        ? typeof (params.details as Record<string, unknown>).teamId === "string"
+          ? ((params.details as Record<string, unknown>).teamId as string)
+          : null
+        : null;
+    const teamId = params.teamId ?? detailsTeamId ?? null;
+
     const [userRole, userRecord] = await Promise.all([
-      resolveUserRole(params.actorId, db),
+      resolveUserRole(params.actorId, db, teamId),
       params.actorName
         ? Promise.resolve(null)
         : db.user.findUnique({
@@ -31,8 +63,12 @@ export class InductionService {
     await db.systemActivityLog.create({
       data: {
         userId: params.actorId,
+        teamId,
         userName,
         userRole,
+        resource: params.resource ?? null,
+        targetEntity: params.targetEntity ?? null,
+        targetId: params.targetId ?? null,
         action: params.action,
         category: params.category,
         type: params.type,
@@ -377,11 +413,16 @@ export class InductionService {
       const candidateName = existing.student?.name || existing.candidate?.name || "Candidate";
       await this.recordActivity({
         actorId,
+        teamId: existing.teamId,
+        resource: "induction",
+        targetEntity: "Application",
+        targetId: id,
         action: `Updated application status for ${candidateName} to ${status}`,
         category: "Induction",
         type: "APPLICATION_STATUS_UPDATE",
         status: "Completed",
         details: {
+          teamId: existing.teamId,
           applicationId: id,
           previousStatus: existing.currentStatus,
           newStatus: status,
@@ -431,24 +472,18 @@ export class InductionService {
       throw new Error("Candidate has no valid email address.");
     }
 
-    const claimToken = crypto.randomUUID() + "-" + crypto.randomUUID();
-    const claimTokenHash = await (async () => {
-      const data = new TextEncoder().encode(claimToken);
-      const digest = await crypto.subtle.digest("SHA-256", data);
-      return Array.from(new Uint8Array(digest))
-        .map((b) => b.toString(16).padStart(2, "0"))
-        .join("");
-    })();
-    const claimTokenExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const { rawToken, tokenHash: claimTokenHash, expiresAt: claimTokenExpiresAt } =
+      generateClaimToken();
 
-    return await prisma.$transaction(async (tx) => {
+    const txResult = await prisma.$transaction(async (tx) => {
       // Check if user with this email already exists inside the transaction
       let targetUser = await tx.user.findFirst({
         where: { email: { equals: candidateEmail, mode: "insensitive" } },
       });
 
       if (!targetUser) {
-        // Create the new User with emailVerified: false until candidate proves ownership
+        // Create the new User with CANDIDATE identity and emailVerified: false until candidate proves ownership.
+        // Candidates never receive Admin Portal system roles, team membership, or Admin Portal access.
         targetUser = await tx.user.create({
           data: {
             id: crypto.randomUUID(),
@@ -456,24 +491,11 @@ export class InductionService {
             email: candidateEmail,
             phoneNumber: candidatePhone || null,
             emailVerified: false,
+            userType: "CANDIDATE",
             department: candidateBranch || null,
             creationSource: "induction",
           },
         });
-
-        // Assign default "Member" role only
-        const memberRole = await tx.role.findUnique({
-          where: { name: "Member" },
-        });
-
-        if (memberRole) {
-          await tx.userRole.create({
-            data: {
-              userId: targetUser.id,
-              roleId: memberRole.id,
-            },
-          });
-        }
       } else {
         await tx.user.update({
           where: { id: targetUser.id },
@@ -491,8 +513,9 @@ export class InductionService {
             linkedUserId: targetUser.id,
             userCreatedById: actor.id,
             userCreatedAt: new Date(),
-            claimTokenHash,
-            claimTokenExpiresAt,
+            ...(targetUser.emailVerified
+              ? { emailVerifiedAt: new Date() }
+              : { claimTokenHash, claimTokenExpiresAt }),
           },
         });
         if (linkResult.count === 0) {
@@ -516,10 +539,19 @@ export class InductionService {
         {
           actorId: actor.id,
           actorName: actor.name,
+          teamId: app.teamId,
+          resource: "induction",
+          targetEntity: "Candidate",
+          targetId: app.candidate?.id ?? targetUser.id,
           action: `Created system User account for selected candidate: ${candidateName} (${candidateEmail})`,
           category: "Induction",
           type: "user-action",
           status: "Completed",
+          details: {
+            teamId: app.teamId,
+            applicationId: app.id,
+            targetUserId: targetUser.id,
+          },
         },
         tx,
       );
@@ -527,8 +559,258 @@ export class InductionService {
       return {
         user: targetUser,
         claimRequired: !targetUser.emailVerified,
-        claimToken: !targetUser.emailVerified ? claimToken : undefined,
       };
+    });
+
+    let verificationEmailSent = false;
+    let verificationEmailError: string | undefined;
+
+    if (txResult.claimRequired) {
+      const portalBase = env.ADMIN_PORTAL_URL.replace(/\/+$/, "");
+      const verificationUrl = `${portalBase}/verify-candidate?token=${encodeURIComponent(rawToken)}`;
+      try {
+        await mailer.sendCandidateVerificationEmail({
+          to: candidateEmail,
+          name: candidateName,
+          verificationUrl,
+          expiresHours: CANDIDATE_CLAIM_TTL_HOURS,
+        });
+        verificationEmailSent = true;
+      } catch (err: any) {
+        verificationEmailSent = false;
+        verificationEmailError =
+          err?.message || "Verification email could not be delivered.";
+      }
+    }
+
+    return {
+      user: txResult.user,
+      claimRequired: txResult.claimRequired,
+      verificationEmailSent,
+      ...(verificationEmailError ? { verificationEmailError } : {}),
+    };
+  }
+
+  /**
+   * Explicitly promotes an email-verified candidate user to an ADMIN_USER
+   * with the default "Member" system role. Restricted to Super Admin.
+   */
+  async promoteCandidateToAdminUser(
+    candidateId: string,
+    actor: { id: string; name: string },
+  ) {
+    return prisma.$transaction(async (tx) => {
+      const candidate = await tx.candidate.findUnique({
+        where: { id: candidateId },
+        include: {
+          linkedUser: {
+            select: {
+              id: true,
+              email: true,
+              name: true,
+              emailVerified: true,
+              userType: true,
+              banned: true,
+            },
+          },
+          applications: {
+            select: { teamId: true },
+            take: 1,
+          },
+        },
+      });
+
+      if (!candidate || !candidate.linkedUser) {
+        const err: any = new Error("Candidate or linked user account not found.");
+        err.statusCode = 404;
+        throw err;
+      }
+
+      const linkedUser = candidate.linkedUser;
+      if (linkedUser.banned) {
+        const err: any = new Error("Cannot promote a banned user account.");
+        err.statusCode = 400;
+        throw err;
+      }
+
+      if (!linkedUser.emailVerified) {
+        const err: any = new Error(
+          "Candidate must verify their email address before promotion to Admin Portal.",
+        );
+        err.statusCode = 400;
+        throw err;
+      }
+
+      if (!isAllowedGoogleEmail(linkedUser.email)) {
+        const err: any = new Error(
+          "Candidate email is not eligible for Admin Portal organizational authentication.",
+        );
+        err.statusCode = 400;
+        throw err;
+      }
+
+      const updatedUser = await tx.user.update({
+        where: { id: linkedUser.id },
+        data: { userType: "ADMIN_USER" },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          emailVerified: true,
+          userType: true,
+        },
+      });
+
+      const memberRole = await tx.role.findUnique({
+        where: { name: "Member" },
+      });
+
+      if (memberRole) {
+        await tx.userRole.upsert({
+          where: {
+            userId_roleId: { userId: linkedUser.id, roleId: memberRole.id },
+          },
+          create: { userId: linkedUser.id, roleId: memberRole.id },
+          update: {},
+        });
+      }
+
+      await this.recordActivity(
+        {
+          actorId: actor.id,
+          actorName: actor.name,
+          teamId: candidate.applications[0]?.teamId ?? null,
+          resource: "induction",
+          targetEntity: "Candidate",
+          targetId: candidate.id,
+          action: `Promoted verified candidate to Admin Portal Member: ${linkedUser.name} (${linkedUser.email})`,
+          category: "Induction",
+          type: "user-action",
+          status: "Completed",
+          details: {
+            candidateId: candidate.id,
+            targetUserId: linkedUser.id,
+          },
+        },
+        tx,
+      );
+
+      return updatedUser;
+    });
+  }
+
+  /**
+   * Consume a candidate verification token and mark the linked user's email as verified.
+   */
+  async verifyCandidateClaimToken(rawToken: string) {
+    const tokenHash = hashClaimToken(rawToken);
+    const now = new Date();
+
+    return prisma.$transaction(async (tx) => {
+      const candidate = await tx.candidate.findUnique({
+        where: { claimTokenHash: tokenHash },
+        include: {
+          linkedUser: {
+            select: { id: true, email: true, banned: true, emailVerified: true },
+          },
+        },
+      });
+
+      if (
+        !candidate ||
+        !candidate.linkedUser ||
+        !candidate.claimTokenExpiresAt ||
+        candidate.claimTokenExpiresAt <= now ||
+        candidate.emailVerifiedAt !== null
+      ) {
+        const err: any = new Error("Verification token is invalid or has expired.");
+        err.statusCode = 400;
+        throw err;
+      }
+
+      if (
+        !candidate.linkedUser.email ||
+        candidate.linkedUser.email.toLowerCase() !== candidate.email.toLowerCase()
+      ) {
+        const err: any = new Error("Verification token does not match account email.");
+        err.statusCode = 400;
+        throw err;
+      }
+
+      if (candidate.linkedUser.banned) {
+        const err: any = new Error("Account is suspended.");
+        err.statusCode = 403;
+        throw err;
+      }
+
+      const consumed = await tx.candidate.updateMany({
+        where: {
+          id: candidate.id,
+          claimTokenHash: tokenHash,
+          emailVerifiedAt: null,
+        },
+        data: {
+          claimTokenHash: null,
+          claimTokenExpiresAt: null,
+          emailVerifiedAt: now,
+        },
+      });
+
+      if (consumed.count === 0) {
+        const err: any = new Error("Verification token has already been used.");
+        err.statusCode = 400;
+        throw err;
+      }
+
+      await tx.user.update({
+        where: { id: candidate.linkedUser.id },
+        data: { emailVerified: true },
+      });
+
+      return { userId: candidate.linkedUser.id };
+    });
+  }
+
+  /**
+   * Rotate verification token and resend verification email for an unverified candidate.
+   */
+  async resendCandidateVerification(email: string): Promise<void> {
+    const candidate = await prisma.candidate.findFirst({
+      where: { email: { equals: email, mode: "insensitive" } },
+      include: {
+        linkedUser: {
+          select: { id: true, name: true, email: true, banned: true, emailVerified: true },
+        },
+      },
+    });
+
+    if (
+      !candidate ||
+      !candidate.linkedUser ||
+      candidate.linkedUser.banned ||
+      candidate.linkedUser.emailVerified
+    ) {
+      return;
+    }
+
+    const { rawToken, tokenHash, expiresAt } = generateClaimToken();
+
+    await prisma.candidate.update({
+      where: { id: candidate.id },
+      data: {
+        claimTokenHash: tokenHash,
+        claimTokenExpiresAt: expiresAt,
+      },
+    });
+
+    const portalBase = env.ADMIN_PORTAL_URL.replace(/\/+$/, "");
+    const verificationUrl = `${portalBase}/verify-candidate?token=${encodeURIComponent(rawToken)}`;
+
+    await mailer.sendCandidateVerificationEmail({
+      to: candidate.email,
+      name: candidate.linkedUser.name || candidate.name,
+      verificationUrl,
+      expiresHours: CANDIDATE_CLAIM_TTL_HOURS,
     });
   }
 
@@ -624,8 +906,7 @@ export class InductionService {
   ) {
     const { applicationId, roundId, interviewerId, conductAt, notes } = data;
 
-    // Check application and round existence
-    const [application, round, interviewer] = await Promise.all([
+    const [application, round, interviewer, actorAuth] = await Promise.all([
       prisma.application.findUnique({
         where: { id: applicationId },
         include: {
@@ -634,42 +915,113 @@ export class InductionService {
         },
       }),
       prisma.interviewRound.findUnique({ where: { id: roundId } }),
-      prisma.user.findUnique({ where: { id: interviewerId } }),
+      prisma.user.findUnique({
+        where: { id: interviewerId },
+        select: { id: true, name: true, email: true, banned: true },
+      }),
+      permissionService.getAuthorizationContext(actorId),
     ]);
 
-    if (!application) throw new Error("Application not found");
-    if (!round) throw new Error("Interview round not found");
-    if (!interviewer) throw new Error("Interviewer user not found");
+    if (!application) {
+      const err: any = new Error("Application not found");
+      err.statusCode = 404;
+      throw err;
+    }
+    if (!round) {
+      const err: any = new Error("Interview round not found");
+      err.statusCode = 404;
+      throw err;
+    }
 
-    const interview = await prisma.interview.create({
-      data: {
-        applicationId,
-        roundId,
-        InterviewerId: interviewerId,
-        conductAt: conductAt || new Date(),
-        interviewNotes: notes || null,
+    const hasGlobalAssign =
+      actorAuth.isSuperAdmin ||
+      actorAuth.permissions.some(
+        (p) => p.key === InductionPermissions.INTERVIEWER_ASSIGN.key,
+      );
+    const hasTeamAssign =
+      hasGlobalAssign ||
+      (await hasTeamPermission(actorId, application.teamId, "induction", "update"));
+
+    if (!hasTeamAssign) {
+      const err: any = new Error(
+        "Forbidden: You are not authorized to assign interviews for this team.",
+      );
+      err.statusCode = 403;
+      throw err;
+    }
+
+    if (round.teamId !== application.teamId) {
+      const err: any = new Error(
+        "Interview round does not belong to the application's team.",
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+
+    if (!interviewer || interviewer.banned) {
+      const err: any = new Error("Selected interviewer is not eligible.");
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const interviewerMembership = await prisma.teamMember.findUnique({
+      where: {
+        teamId_userId: {
+          teamId: application.teamId,
+          userId: interviewerId,
+        },
       },
-      include: {
-        interviewer: { select: { id: true, name: true, email: true } },
-        round: true,
-      },
+      select: { userId: true },
     });
 
-    await this.recordActivity({
-      actorId,
-      action: `Assigned ${interviewer.name || interviewer.email} to ${round.roundName} for ${application.candidate?.name || application.student?.name || "Candidate"}`,
-      category: "Evaluation",
-      type: "INTERVIEWER_ASSIGNED",
-      details: {
-        interviewId: interview.id,
-        applicationId,
-        candidateName: application.candidate?.name || application.student?.name || "Candidate",
-        roundName: round.roundName,
-        interviewerName: interviewer.name,
-      },
-    });
+    if (!interviewerMembership) {
+      const err: any = new Error(
+        "Selected interviewer is not an active member of the application's team.",
+      );
+      err.statusCode = 400;
+      throw err;
+    }
 
-    return interview;
+    return prisma.$transaction(async (tx) => {
+      const interview = await tx.interview.create({
+        data: {
+          applicationId,
+          roundId,
+          InterviewerId: interviewerId,
+          conductAt: conductAt || new Date(),
+          interviewNotes: notes || null,
+        },
+        include: {
+          interviewer: { select: { id: true, name: true, email: true } },
+          round: true,
+        },
+      });
+
+      await this.recordActivity(
+        {
+          actorId,
+          teamId: application.teamId,
+          resource: "induction",
+          targetEntity: "Interview",
+          targetId: interview.id,
+          action: `Assigned ${interviewer.name || interviewer.email} to ${round.roundName} for ${application.candidate?.name || application.student?.name || "Candidate"}`,
+          category: "Evaluation",
+          type: "INTERVIEWER_ASSIGNED",
+          details: {
+            teamId: application.teamId,
+            interviewId: interview.id,
+            applicationId,
+            roundId,
+            interviewerId,
+            roundName: round.roundName,
+            interviewerName: interviewer.name,
+          },
+        },
+        tx,
+      );
+
+      return interview;
+    });
   }
 
   /**
@@ -795,6 +1147,10 @@ export class InductionService {
       await this.recordActivity(
         {
           actorId,
+          teamId: interview.application.teamId,
+          resource: "induction",
+          targetEntity: "Interview",
+          targetId: interviewId,
           action: isFinal
             ? `Submitted evaluation for ${candidateName} (${percentageScore}/100)`
             : `Saved evaluation draft for ${candidateName} (${percentageScore}/100)`,
@@ -802,6 +1158,7 @@ export class InductionService {
           type: isFinal ? "EVALUATION_SUBMITTED" : "EVALUATION_DRAFT_SAVED",
           status: isFinal ? "Completed" : "Saved",
           details: {
+            teamId: interview.application.teamId,
             interviewId,
             candidateName,
             roundName: interview.round.roundName,

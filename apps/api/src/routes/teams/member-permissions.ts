@@ -2,14 +2,14 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { isFunctionalResource } from "@repo/rbac";
 import { prisma } from "@repo/database";
-import { requireAuth } from "../../middleware/auth";
+import { requireAdminPortalAuth } from "../../middleware/auth";
+import { requireAdmin } from "../../middleware/adminAuth";
 import { logActivity } from "../../middleware/activity-logger";
 import {
   canDelegatePermission,
   canRevokePermission,
   getEffectiveMemberPermissions,
   isSystemPrivileged,
-  getPositionRank,
 } from "../../middleware/team-rbac";
 
 const functionalResourceSchema = z
@@ -47,7 +47,7 @@ const delegatePermissionSchema = z.object({
 });
 
 export const memberPermissionsRoutes: FastifyPluginAsync = async (app) => {
-  app.addHook("preHandler", requireAuth);
+  app.addHook("preHandler", requireAdminPortalAuth);
 
   // GET /api/teams/:teamId/member-permissions/:userId
   app.get("/:userId", async (request, reply) => {
@@ -56,14 +56,9 @@ export const memberPermissionsRoutes: FastifyPluginAsync = async (app) => {
 
     const actorPrivileged = await isSystemPrivileged(actor.id);
     if (!actorPrivileged && actor.id !== userId) {
-      const actorMembership = await prisma.teamMember.findUnique({
-        where: { teamId_userId: { teamId, userId: actor.id } },
+      return reply.status(403).send({
+        error: "Forbidden: Only Super Admin can view other members' permissions.",
       });
-      if (!actorMembership || getPositionRank(actorMembership.position) < 2) {
-        return reply.status(403).send({
-          error: "Forbidden: Only Super Admin, Lead, or Co-Lead can view member permissions.",
-        });
-      }
     }
 
     const membership = await prisma.teamMember.findUnique({
@@ -89,8 +84,8 @@ export const memberPermissionsRoutes: FastifyPluginAsync = async (app) => {
     });
   });
 
-  // PUT /api/teams/:teamId/member-permissions/:userId
-  app.put("/:userId", async (request, reply) => {
+  // PUT /api/teams/:teamId/member-permissions/:userId (Super Admin only)
+  app.put("/:userId", { preHandler: [requireAdmin] }, async (request, reply) => {
     const { teamId, userId } = request.params as { teamId: string; userId: string };
     const actor = (request as any).user;
 
@@ -204,8 +199,8 @@ export const memberPermissionsRoutes: FastifyPluginAsync = async (app) => {
     });
   });
 
-  // POST /api/teams/:teamId/member-permissions/:userId/delegate
-  app.post("/:userId/delegate", async (request, reply) => {
+  // POST /api/teams/:teamId/member-permissions/:userId/delegate (Super Admin only)
+  app.post("/:userId/delegate", { preHandler: [requireAdmin] }, async (request, reply) => {
     const { teamId, userId } = request.params as { teamId: string; userId: string };
     const actor = (request as any).user;
 
@@ -276,8 +271,8 @@ export const memberPermissionsRoutes: FastifyPluginAsync = async (app) => {
     });
   });
 
-  // DELETE /api/teams/:teamId/member-permissions/:userId (Revoke all permissions)
-  app.delete("/:userId", async (request, reply) => {
+  // DELETE /api/teams/:teamId/member-permissions/:userId (Revoke all permissions - Super Admin only)
+  app.delete("/:userId", { preHandler: [requireAdmin] }, async (request, reply) => {
     const { teamId, userId } = request.params as { teamId: string; userId: string };
     const actor = (request as any).user;
 

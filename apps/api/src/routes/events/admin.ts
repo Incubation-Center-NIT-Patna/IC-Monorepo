@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { requireAuth } from "../../middleware/auth";
+import { requireAdminPortalAuth } from "../../middleware/auth";
 import { requireAdmin } from "../../middleware/adminAuth";
 import { prisma } from "@repo/database";
 import { randomBytes, createHash } from "crypto";
@@ -34,7 +34,7 @@ const createCheckpointSchema = z.object({
 
 export async function adminRoutes(app: FastifyInstance) {
   // Enforce admin privileges for all routes in this plugin
-  app.addHook("preHandler", requireAuth);
+  app.addHook("preHandler", requireAdminPortalAuth);
   app.addHook("preHandler", requireAdmin);
   
   // Event Management

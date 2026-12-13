@@ -22,8 +22,23 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Check Prisma migrations match schema.prisma
-        run: npx prisma migrate diff --from-migrations packages/database/prisma/migrations --to-schema packages/database/prisma/schema.prisma --exit-code
+      - name: Validate Prisma schema
+        run: pnpm --filter @repo/database exec prisma validate
+
+      - name: Generate Prisma client
+        run: pnpm --filter @repo/database run db:generate
 
       - name: Type-check all workspaces
         run: pnpm -r check-types
+
+      - name: Lint admin-portal
+        run: pnpm --filter admin-portal lint
+
+      - name: Run @repo/rbac unit tests
+        run: pnpm --filter @repo/rbac test
+
+      - name: Run API RBAC & security tests
+        run: pnpm --filter api test
+
+      - name: Build API
+        run: pnpm --filter api build

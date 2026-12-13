@@ -1,5 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
-import { requireAuth } from "../../middleware/auth";
+import { requireAdminPortalAuth } from "../../middleware/auth";
 import { permissionService } from "../../rbac";
 import { hasAnyTeamPermission } from "../../middleware/team-rbac";
 import { cmsService } from "./cms.service";
@@ -48,7 +48,7 @@ async function verifyCmsSectionAccess(
 }
 
 export const cmsRoutes: FastifyPluginAsync = async (app) => {
-  app.addHook("preHandler", requireAuth);
+  app.addHook("preHandler", requireAdminPortalAuth);
 
   // 1. GET /api/cms/stats
   app.get(

@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync } from "fastify";
 import { prisma } from "@repo/database";
-import { requireAuth } from "../../middleware/auth";
+import { requireAdminPortalAuth } from "../../middleware/auth";
 import {
   getTeamIdsWithPermission,
   hasAnyTeamPermission,
@@ -27,7 +27,7 @@ async function canReadCmsSection(
 }
 
 export const dashboardRoutes: FastifyPluginAsync = async (app) => {
-  app.addHook("preHandler", requireAuth);
+  app.addHook("preHandler", requireAdminPortalAuth);
 
   app.get("/stats", async (request, reply) => {
     const user = (request as any).user;

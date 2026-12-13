@@ -3,7 +3,7 @@ import { z } from "zod";
 import { AllPermissions, RolePermissions, TeamPermissions, UserPermissions } from "@repo/rbac";
 import { prisma } from "@repo/database";
 
-import { requireAuth } from "../../middleware/auth";
+import { requireAdminPortalAuth } from "../../middleware/auth";
 import { authorize } from "../../middleware/rbac";
 import { getRequestAuthContext, roleService } from "../../rbac";
 
@@ -43,7 +43,7 @@ export async function rolesRoutes(app: FastifyInstance) {
     "/permissions",
     {
       preHandler: [
-        requireAuth,
+        requireAdminPortalAuth,
         authorize({
           any: [
             RolePermissions.READ_ANY,
@@ -71,7 +71,7 @@ export async function rolesRoutes(app: FastifyInstance) {
     "/",
     {
       preHandler: [
-        requireAuth,
+        requireAdminPortalAuth,
         authorize({
           any: [
             RolePermissions.READ_ANY,
@@ -97,7 +97,7 @@ export async function rolesRoutes(app: FastifyInstance) {
     "/:id",
     {
       preHandler: [
-        requireAuth,
+        requireAdminPortalAuth,
         authorize({ permission: RolePermissions.READ_ANY }),
       ],
     },
@@ -120,7 +120,7 @@ export async function rolesRoutes(app: FastifyInstance) {
     "/",
     {
       preHandler: [
-        requireAuth,
+        requireAdminPortalAuth,
         authorize({ permission: RolePermissions.CREATE_ANY }),
       ],
     },
@@ -205,7 +205,7 @@ export async function rolesRoutes(app: FastifyInstance) {
     "/:id",
     {
       preHandler: [
-        requireAuth,
+        requireAdminPortalAuth,
         authorize({ permission: RolePermissions.UPDATE_ANY }),
       ],
     },
@@ -303,7 +303,7 @@ export async function rolesRoutes(app: FastifyInstance) {
     "/:id",
     {
       preHandler: [
-        requireAuth,
+        requireAdminPortalAuth,
         authorize({ permission: RolePermissions.DELETE_ANY }),
       ],
     },
@@ -358,7 +358,7 @@ export async function rolesRoutes(app: FastifyInstance) {
     "/:id/users",
     {
       preHandler: [
-        requireAuth,
+        requireAdminPortalAuth,
         authorize({ permission: RolePermissions.ASSIGN_ANY }),
       ],
     },
@@ -389,7 +389,7 @@ export async function rolesRoutes(app: FastifyInstance) {
     "/:id/users/:userId",
     {
       preHandler: [
-        requireAuth,
+        requireAdminPortalAuth,
         authorize({ permission: RolePermissions.ASSIGN_ANY }),
       ],
     },
@@ -414,7 +414,7 @@ export async function rolesRoutes(app: FastifyInstance) {
     "/:id/permissions",
     {
       preHandler: [
-        requireAuth,
+        requireAdminPortalAuth,
         authorize({ permission: RolePermissions.UPDATE_ANY }),
       ],
     },

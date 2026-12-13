@@ -1,10 +1,10 @@
 import type { FastifyInstance } from "fastify";
-import { requireAuth } from "../../middleware/auth";
+import { requireAdminPortalAuth } from "../../middleware/auth";
 import { requireAdmin } from "../../middleware/adminAuth";
 import { prisma } from "@repo/database";
 
 export async function adminLogRoutes(app: FastifyInstance) {
-  app.addHook("preHandler", requireAuth);
+  app.addHook("preHandler", requireAdminPortalAuth);
   app.addHook("preHandler", requireAdmin);
 
   // ── GET /api/events/admin/:eventId/logs & /admin/logs ──────

@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
 import { InductionPermissions } from "@repo/rbac";
 import { prisma } from "@repo/database";
-import { requireAuth } from "../../../middleware/auth";
+import { requireAdminPortalAuth } from "../../../middleware/auth";
 import { authorize } from "../../../middleware/rbac";
 import { getTeamIdsWithPermission } from "../../../middleware/team-rbac";
 import { inductionService } from "../induction.service";
@@ -12,7 +12,7 @@ import {
 } from "./schemas";
 
 export const interviewRoutes: FastifyPluginAsync = async (app) => {
-  app.addHook("preHandler", requireAuth);
+  app.addHook("preHandler", requireAdminPortalAuth);
 
   // 1. GET /api/induction/interviews
   app.get(
@@ -110,7 +110,8 @@ export const interviewRoutes: FastifyPluginAsync = async (app) => {
         );
         return reply.status(201).send({ success: true, interview });
       } catch (err: any) {
-        return reply.status(400).send({ error: err.message });
+        const status = err?.statusCode || 400;
+        return reply.status(status).send({ error: err.message });
       }
     },
   );
