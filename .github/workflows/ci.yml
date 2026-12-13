@@ -42,3 +42,6 @@ jobs:
 
       - name: Build API
         run: pnpm --filter api build
+
+      - name: Build admin-portal
+        run: pnpm --filter admin-portal build

@@ -1,4 +1,8 @@
-export { auth, isAllowedGoogleEmail } from "./auth";
+export {
+  auth,
+  isAllowedGoogleEmail,
+  parseAllowedGoogleDomains,
+} from "./auth";
 export {
   trustedDeviceService,
   type FingerprintPayload,

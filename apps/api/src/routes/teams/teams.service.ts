@@ -1,5 +1,6 @@
 import { prisma, Prisma } from "@repo/database";
 import { isAllowedGoogleEmail } from "@repo/auth/server";
+import { isCanonicalSuperAdminRole } from "@repo/rbac";
 import {
   canManageTeamMember,
   getPositionRank,
@@ -25,6 +26,121 @@ export class TeamsServiceError extends Error {
     super(message);
     this.statusCode = statusCode;
   }
+}
+
+/**
+ * Replaces team-scoped `TeamMemberPermission` rows for `(teamId, userId)`
+ * derived from the selected non-Super-Admin role IDs.
+ * Never mutates global `UserRole` or other teams' permissions.
+ */
+async function syncTeamMemberRolePermissions(
+  tx: Prisma.TransactionClient,
+  teamId: string,
+  userId: string,
+  roleIds: string[],
+  actorId: string,
+  replaceExisting: boolean,
+): Promise<Array<{ id: string; name: string }>> {
+  const uniqueRoleIds = [...new Set(roleIds)].filter(Boolean);
+
+  const roles =
+    uniqueRoleIds.length > 0
+      ? await tx.role.findMany({
+          where: { id: { in: uniqueRoleIds } },
+          select: {
+            id: true,
+            name: true,
+            isSystem: true,
+            permissions: {
+              select: {
+                permission: {
+                  select: { resource: true, action: true },
+                },
+              },
+            },
+          },
+        })
+      : [];
+
+  if (roles.some((r) => isCanonicalSuperAdminRole(r))) {
+    throw new TeamsServiceError(
+      403,
+      "Forbidden: Super Admin cannot be assigned as a team-scoped role.",
+    );
+  }
+
+  const byResource = new Map<
+    string,
+    {
+      canView: boolean;
+      canCreate: boolean;
+      canUpdate: boolean;
+      canDelete: boolean;
+      exceptionalActions: Set<string>;
+    }
+  >();
+
+  for (const role of roles) {
+    for (const rp of role.permissions) {
+      const resource = rp.permission.resource;
+      const action = rp.permission.action.toLowerCase();
+      let entry = byResource.get(resource);
+      if (!entry) {
+        entry = {
+          canView: false,
+          canCreate: false,
+          canUpdate: false,
+          canDelete: false,
+          exceptionalActions: new Set<string>(),
+        };
+        byResource.set(resource, entry);
+      }
+
+      if (action === "manage") {
+        entry.canView = true;
+        entry.canCreate = true;
+        entry.canUpdate = true;
+        entry.canDelete = true;
+      } else if (action === "read" || action === "view") {
+        entry.canView = true;
+      } else if (action === "create") {
+        entry.canCreate = true;
+      } else if (action === "update") {
+        entry.canUpdate = true;
+      } else if (action === "delete") {
+        entry.canDelete = true;
+      } else {
+        entry.exceptionalActions.add(action);
+      }
+    }
+  }
+
+  if (replaceExisting) {
+    await tx.teamMemberPermission.deleteMany({
+      where: { teamId, userId },
+    });
+  }
+
+  const rows = [...byResource.entries()].map(([resource, perms]) => ({
+    teamId,
+    userId,
+    resource,
+    canView: perms.canView,
+    canCreate: perms.canCreate,
+    canUpdate: perms.canUpdate,
+    canDelete: perms.canDelete,
+    exceptionalActions: [...perms.exceptionalActions],
+    grantedById: actorId,
+  }));
+
+  if (rows.length > 0) {
+    await tx.teamMemberPermission.createMany({
+      data: rows,
+      skipDuplicates: true,
+    });
+  }
+
+  return roles.map((r) => ({ id: r.id, name: r.name }));
 }
 
 export interface AuditLogInput {
@@ -163,16 +279,14 @@ export const teamsService = {
         });
         const roleIds: string[] = Array.isArray(payload.roleIds) ? payload.roleIds : [];
         if (roleIds.length > 0) {
-          const validRoles = await tx.role.findMany({
-            where: { id: { in: roleIds }, name: { not: "Super Admin" } },
-            select: { id: true },
-          });
-          if (validRoles.length > 0) {
-            await tx.userRole.createMany({
-              data: validRoles.map((r) => ({ userId: user!.id, roleId: r.id })),
-              skipDuplicates: true,
-            });
-          }
+          await syncTeamMemberRolePermissions(
+            tx,
+            reqRecord.teamId,
+            user!.id,
+            roleIds,
+            actorId,
+            false,
+          );
         }
       } else if (reqRecord.type === "ADD_EXISTING" && reqRecord.targetUserId) {
         await tx.teamMember.upsert({
@@ -1311,16 +1425,14 @@ export const teamsService = {
       });
 
       if (data.roleIds.length > 0) {
-        const validRoles = await tx.role.findMany({
-          where: { id: { in: data.roleIds } },
-          select: { id: true },
-        });
-        if (validRoles.length > 0) {
-          await tx.userRole.createMany({
-            data: validRoles.map((r) => ({ userId: user.id, roleId: r.id })),
-            skipDuplicates: true,
-          });
-        }
+        await syncTeamMemberRolePermissions(
+          tx,
+          id,
+          user.id,
+          data.roleIds,
+          actorId,
+          false,
+        );
       }
 
       await log({
@@ -1353,58 +1465,34 @@ export const teamsService = {
       throw new TeamsServiceError(403, check.reason || "Forbidden");
     }
 
+    const membership = await prisma.teamMember.findUnique({
+      where: { teamId_userId: { teamId: id, userId } },
+      select: { teamId: true, userId: true },
+    });
+    if (!membership) {
+      throw new TeamsServiceError(404, "Team member not found.");
+    }
+
     const actorAuth = await permissionService.getAuthorizationContext(actorId);
     if (!actorAuth.isSuperAdmin) {
-      const [teamRoles, existingUserRoles] = await Promise.all([
-        prisma.teamRole.findMany({
-          where: { teamId: id },
-          select: { roleId: true },
-        }),
-        prisma.userRole.findMany({
-          where: { userId },
-          select: { roleId: true },
-        }),
-      ]);
-
+      const teamRoles = await prisma.teamRole.findMany({
+        where: { teamId: id },
+        select: { roleId: true },
+      });
       const teamRoleIds = new Set(teamRoles.map((tr) => tr.roleId));
-      const existingRoleIds = new Set(existingUserRoles.map((ur) => ur.roleId));
-      const requestedRoleIds = new Set(roleIds);
-
-      for (const rId of requestedRoleIds) {
-        if (!existingRoleIds.has(rId) && !teamRoleIds.has(rId)) {
+      for (const rId of new Set(roleIds)) {
+        if (!teamRoleIds.has(rId)) {
           throw new TeamsServiceError(
             403,
-            "Leads and Co-Leads can only assign roles that this team currently holds. Personal accesses cannot be shared.",
-          );
-        }
-      }
-
-      for (const rId of existingRoleIds) {
-        if (!requestedRoleIds.has(rId) && !teamRoleIds.has(rId)) {
-          throw new TeamsServiceError(
-            403,
-            "Leads and Co-Leads cannot remove personal roles that were not granted through this team.",
+            "Leads and Co-Leads can only assign roles that this team currently holds.",
           );
         }
       }
     }
 
-    const validRoles = await prisma.role.findMany({
-      where: { id: { in: roleIds } },
-      select: { id: true, name: true },
-    });
-
-    await prisma.$transaction(async (tx) => {
-      await tx.userRole.deleteMany({ where: { userId } });
-      if (validRoles.length > 0) {
-        await tx.userRole.createMany({
-          data: validRoles.map((r) => ({ userId, roleId: r.id })),
-          skipDuplicates: true,
-        });
-      }
-    });
-
-    return validRoles;
+    return prisma.$transaction(async (tx) =>
+      syncTeamMemberRolePermissions(tx, id, userId, roleIds, actorId, true),
+    );
   },
 
   async updateMemberPosition(

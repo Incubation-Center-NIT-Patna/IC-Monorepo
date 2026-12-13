@@ -1,10 +1,18 @@
-import type { RoleDefinition, Role } from "../roles/types";
+import {
+  isCanonicalSuperAdminRole,
+  isReservedSuperAdminName,
+  type RoleDefinition,
+  type Role,
+} from "../roles/types";
 import type { RoleRepository } from "../repositories/role.repository";
 
 export class RoleService {
   constructor(private readonly repository: RoleRepository) {}
 
   async createRole(role: RoleDefinition): Promise<Role> {
+    if (!role.isSystem && isReservedSuperAdminName(role.name)) {
+      throw new Error("Forbidden: Custom roles cannot use the reserved Super Admin name.");
+    }
     return this.repository.createRole(role);
   }
 
@@ -16,6 +24,10 @@ export class RoleService {
 
     if (existing.isSystem) {
       throw new Error("Cannot modify a system role");
+    }
+
+    if (role.name !== undefined && isReservedSuperAdminName(role.name)) {
+      throw new Error("Forbidden: Custom roles cannot be renamed to Super Admin.");
     }
 
     return this.repository.updateRole(id, role);
@@ -52,11 +64,7 @@ export class RoleService {
       throw new Error("Role not found");
     }
 
-    if (
-      existing.isSystem &&
-      existing.name.trim().toLowerCase() === "super admin" &&
-      !options?.actorIsSuperAdmin
-    ) {
+    if (isCanonicalSuperAdminRole(existing) && !options?.actorIsSuperAdmin) {
       throw new Error("Forbidden: Only Super Admins can assign the Super Admin role.");
     }
 
@@ -73,11 +81,7 @@ export class RoleService {
       throw new Error("Role not found");
     }
 
-    if (
-      existing.isSystem &&
-      existing.name.trim().toLowerCase() === "super admin" &&
-      !options?.actorIsSuperAdmin
-    ) {
+    if (isCanonicalSuperAdminRole(existing) && !options?.actorIsSuperAdmin) {
       throw new Error("Forbidden: Only Super Admins can remove the Super Admin role.");
     }
 

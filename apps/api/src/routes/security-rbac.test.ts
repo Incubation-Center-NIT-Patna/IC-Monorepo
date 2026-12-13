@@ -3,8 +3,21 @@ import { describe, it, mock, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
 import { prisma } from "@repo/database";
-import { auth } from "@repo/auth/server";
-import { FUNCTIONAL_MODULES, getPositionRank, getPositionRole, SystemRoles } from "@repo/rbac";
+import {
+  auth,
+  isAllowedGoogleEmail,
+  parseAllowedGoogleDomains,
+} from "@repo/auth/server";
+import {
+  FUNCTIONAL_MODULES,
+  getPositionRank,
+  getPositionRole,
+  isCanonicalSuperAdminRole,
+  SystemRoles,
+} from "@repo/rbac";
+import { validateEnv } from "../env";
+import { requireAdmin } from "../middleware/adminAuth";
+import { teamsService } from "./teams/teams.service";
 import { rolesRoutes } from "./roles";
 import { teamsRoutes } from "./teams";
 import { usersRoutes } from "./users";
@@ -600,9 +613,10 @@ describe("RBAC, Multi-Team, Activity Isolation & Security Suite", () => {
     const hook = (auth as any).options?.databaseHooks?.session?.create?.before;
     assert.ok(typeof hook === "function", "session.create.before hook must exist");
 
-    const adminCtx = { headers: new Headers({ origin: "http://localhost:3000" }) };
+    const googleCtx = { path: "/callback/google", headers: new Headers({ origin: "http://localhost:3007" }) };
+    const forgedEmailCtx = { path: "/sign-in/email", headers: new Headers({ origin: "http://localhost:3006" }) };
 
-    // 1. Verified ADMIN_USER with permitted @nitp.ac.in email succeeds
+    // 1. Verified ADMIN_USER with permitted @nitp.ac.in email and linked Google account succeeds
     stubMethod(prisma.user, "findUnique", async () => ({
       id: "u-admin",
       email: "admin@nitp.ac.in",
@@ -610,9 +624,17 @@ describe("RBAC, Multi-Team, Activity Isolation & Security Suite", () => {
       banned: false,
       userType: "ADMIN_USER",
     }));
-    await assert.doesNotReject(() => hook({ userId: "u-admin" }, adminCtx));
+    stubMethod(prisma.account, "findFirst", async () => ({ id: "acc-google-1" }));
+    await assert.doesNotReject(() => hook({ userId: "u-admin" }, googleCtx));
 
-    // 2. Unverified ADMIN_USER is rejected
+    // 2. ADMIN_USER using email/password is rejected even with forged Events Portal Origin header
+    await assert.rejects(() => hook({ userId: "u-admin" }, forgedEmailCtx));
+
+    // 3. ADMIN_USER without a linked Google account is rejected
+    stubMethod(prisma.account, "findFirst", async () => null);
+    await assert.rejects(() => hook({ userId: "u-admin" }, googleCtx));
+
+    // 4. Unverified ADMIN_USER is rejected
     stubMethod(prisma.user, "findUnique", async () => ({
       id: "u-admin-unverified",
       email: "admin2@nitp.ac.in",
@@ -620,9 +642,10 @@ describe("RBAC, Multi-Team, Activity Isolation & Security Suite", () => {
       banned: false,
       userType: "ADMIN_USER",
     }));
-    await assert.rejects(() => hook({ userId: "u-admin-unverified" }, adminCtx));
+    stubMethod(prisma.account, "findFirst", async () => ({ id: "acc-google-2" }));
+    await assert.rejects(() => hook({ userId: "u-admin-unverified" }, googleCtx));
 
-    // 3. Verified CANDIDATE with @nitp.ac.in email is rejected
+    // 5. Verified CANDIDATE with @nitp.ac.in or external email is rejected even with forged Origin
     stubMethod(prisma.user, "findUnique", async () => ({
       id: "u-cand-nitp",
       email: "cand@nitp.ac.in",
@@ -630,9 +653,8 @@ describe("RBAC, Multi-Team, Activity Isolation & Security Suite", () => {
       banned: false,
       userType: "CANDIDATE",
     }));
-    await assert.rejects(() => hook({ userId: "u-cand-nitp" }, adminCtx));
+    await assert.rejects(() => hook({ userId: "u-cand-nitp" }, forgedEmailCtx));
 
-    // 4. Verified CANDIDATE with external email is rejected
     stubMethod(prisma.user, "findUnique", async () => ({
       id: "u-cand-ext",
       email: "cand@gmail.com",
@@ -640,17 +662,17 @@ describe("RBAC, Multi-Team, Activity Isolation & Security Suite", () => {
       banned: false,
       userType: "CANDIDATE",
     }));
-    await assert.rejects(() => hook({ userId: "u-cand-ext" }, adminCtx));
+    await assert.rejects(() => hook({ userId: "u-cand-ext" }, googleCtx));
 
-    // 5. Verified EVENT_PARTICIPANT is rejected from Admin Portal
+    // 6. Verified EVENT_PARTICIPANT can establish a session for Events Portal (Admin APIs reject with 403 in Test 17)
     stubMethod(prisma.user, "findUnique", async () => ({
       id: "u-part",
-      email: "part@nitp.ac.in",
+      email: "part@gmail.com",
       emailVerified: true,
       banned: false,
       userType: "EVENT_PARTICIPANT",
     }));
-    await assert.rejects(() => hook({ userId: "u-part" }, adminCtx));
+    await assert.doesNotReject(() => hook({ userId: "u-part" }, forgedEmailCtx));
   });
 
   it("17. Admin Portal middleware rejects CANDIDATE and EVENT_PARTICIPANT sessions with 403 while Events Portal keeps working", async () => {
@@ -887,5 +909,169 @@ describe("RBAC, Multi-Team, Activity Isolation & Security Suite", () => {
     });
     assert.equal(unauthPromoRes.statusCode, 403);
     await app.close();
+  });
+
+  it("19. Blocks custom non-system roles named SUPER_ADMIN / Super Admin from impersonating Super Admin", async () => {
+    for (const fakeName of ["SUPER_ADMIN", "Super Admin", "super_admin", "  Super   Admin  "]) {
+      assert.equal(isCanonicalSuperAdminRole({ name: fakeName, isSystem: false }), false);
+    }
+    assert.equal(isCanonicalSuperAdminRole({ name: "Super Admin", isSystem: true }), true);
+
+    // requireAdmin rejects user holding custom isSystem:false role named SUPER_ADMIN
+    stubMethod(roleService, "getUserRoles", async () => [
+      { id: "custom-sa", name: "SUPER_ADMIN", description: "Fake", isSystem: false, permissions: [] },
+    ]);
+    let statusCode = 200;
+    const fakeReply: any = {
+      status(code: number) {
+        statusCode = code;
+        return this;
+      },
+      send() {
+        return this;
+      },
+    };
+    await requireAdmin({ user: { id: "attacker-1" } } as any, fakeReply);
+    assert.equal(statusCode, 403);
+
+    // POST /api/roles rejects creating a custom role named SUPER_ADMIN
+    const app = Fastify();
+    await app.register(rolesRoutes, { prefix: "/api/roles" });
+    mockSession("super-admin-1", { userType: "ADMIN_USER" });
+    stubMethod(permissionService, "getAuthorizationContext", async () => ({
+      userId: "super-admin-1",
+      isSuperAdmin: true,
+      permissions: [],
+    }));
+    const createRes = await app.inject({
+      method: "POST",
+      url: "/api/roles",
+      payload: { name: "SUPER_ADMIN", description: "Impersonation" },
+    });
+    assert.equal(createRes.statusCode, 400);
+
+    // PUT /api/roles/:id rejects renaming a custom role to Super_Admin
+    stubMethod(prisma.role, "findUnique", async () => ({
+      id: "custom-role-1",
+      name: "Editor",
+      isSystem: false,
+    }));
+    const renameRes = await app.inject({
+      method: "PUT",
+      url: "/api/roles/custom-role-1",
+      payload: { name: "Super_Admin" },
+    });
+    assert.equal(renameRes.statusCode, 400);
+
+    await app.close();
+  });
+
+  it("20. Team-scoped updateMemberRoles writes TeamMemberPermission only and never mutates global UserRole or other teams", async () => {
+    let userRoleMutated = false;
+    let deletedTeamPermWhere: any = null;
+    let createdTeamPermRows: any[] = [];
+
+    stubMethod(prisma.userRole, "findFirst", async () => ({ roleId: "super-admin-role" }));
+    stubMethod(prisma.teamMember, "findUnique", async () => ({ teamId: "team-a", userId: "member-1" }));
+    stubMethod(permissionService, "getAuthorizationContext", async () => ({
+      userId: "super-admin-1",
+      isSuperAdmin: true,
+      permissions: [],
+    }));
+    stubMethod(prisma, "$transaction", async (fn: any) =>
+      fn({
+        role: {
+          findMany: async () => [
+            {
+              id: "role-faq",
+              name: "FAQ Editor",
+              isSystem: false,
+              permissions: [
+                { permission: { resource: "faqs", action: "read" } },
+                { permission: { resource: "faqs", action: "update" } },
+              ],
+            },
+          ],
+        },
+        userRole: {
+          deleteMany: async () => {
+            userRoleMutated = true;
+            return { count: 0 };
+          },
+          createMany: async () => {
+            userRoleMutated = true;
+            return { count: 0 };
+          },
+        },
+        teamMemberPermission: {
+          deleteMany: async ({ where }: any) => {
+            deletedTeamPermWhere = where;
+            return { count: 1 };
+          },
+          createMany: async ({ data }: any) => {
+            createdTeamPermRows = data;
+            return { count: data.length };
+          },
+        },
+      }),
+    );
+
+    const updated = await teamsService.updateMemberRoles(
+      "team-a",
+      "member-1",
+      ["role-faq"],
+      "super-admin-1",
+    );
+
+    assert.equal(updated.length, 1);
+    assert.equal(userRoleMutated, false);
+    assert.deepEqual(deletedTeamPermWhere, { teamId: "team-a", userId: "member-1" });
+    assert.equal(createdTeamPermRows.length, 1);
+    assert.equal(createdTeamPermRows[0].teamId, "team-a");
+    assert.equal(createdTeamPermRows[0].resource, "faqs");
+    assert.equal(createdTeamPermRows[0].canView, true);
+    assert.equal(createdTeamPermRows[0].canUpdate, true);
+  });
+
+  it("21. Enforces fail-closed Google domain validation and production EVENTS_PORTAL_URL env validation", () => {
+    // Domain parsing defaults to nitp.ac.in when unset, empty, or whitespace-only
+    assert.deepEqual(parseAllowedGoogleDomains(undefined), ["nitp.ac.in"]);
+    assert.deepEqual(parseAllowedGoogleDomains(""), ["nitp.ac.in"]);
+    assert.deepEqual(parseAllowedGoogleDomains("   "), ["nitp.ac.in"]);
+    assert.deepEqual(parseAllowedGoogleDomains("nitp.ac.in, @Partner.EDU"), ["nitp.ac.in", "partner.edu"]);
+
+    // Email validation fails closed on empty domains, external domains, and malformed emails
+    assert.equal(isAllowedGoogleEmail("user@nitp.ac.in", []), false);
+    assert.equal(isAllowedGoogleEmail("user@nitp.ac.in", parseAllowedGoogleDomains("")), true);
+    assert.equal(isAllowedGoogleEmail("USER@NITP.AC.IN", parseAllowedGoogleDomains("   ")), true);
+    assert.equal(isAllowedGoogleEmail("user@gmail.com", parseAllowedGoogleDomains("")), false);
+    assert.equal(isAllowedGoogleEmail("user@partner.edu", parseAllowedGoogleDomains("nitp.ac.in, partner.edu")), true);
+    assert.equal(isAllowedGoogleEmail("not-an-email"), false);
+    assert.equal(isAllowedGoogleEmail("@nitp.ac.in"), false);
+    assert.equal(isAllowedGoogleEmail("a@b@nitp.ac.in"), false);
+
+    // Production env validation requires EVENTS_PORTAL_URL
+    const baseProdEnv = {
+      NODE_ENV: "production",
+      DATABASE_URL: "postgresql://ic:pw@localhost:5432/ic",
+      JWT_SECRET: "a".repeat(32),
+      BETTER_AUTH_SECRET: "b".repeat(32),
+      BETTER_AUTH_URL: "https://api.nitp.ac.in/api/auth",
+      GOOGLE_CLIENT_ID: "cid",
+      GOOGLE_CLIENT_SECRET: "csecret",
+      GOOGLE_URL: "https://api.nitp.ac.in/api/auth/callback/google",
+      ADMIN_PORTAL_URL: "https://admin.nitp.ac.in",
+      CORS_ORIGIN: "https://admin.nitp.ac.in,https://events.nitp.ac.in",
+      GEMINI_API_KEY: "gem-key",
+    };
+
+    const missingEvents = validateEnv(baseProdEnv);
+    assert.equal(missingEvents.success, false);
+
+    const validProd = validateEnv({
+      ...baseProdEnv,
+      EVENTS_PORTAL_URL: "https://events.nitp.ac.in",
+    });
+    assert.equal(validProd.success, true);
   });
 });

@@ -1,6 +1,13 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { AllPermissions, RolePermissions, TeamPermissions, UserPermissions } from "@repo/rbac";
+import {
+  AllPermissions,
+  isCanonicalSuperAdminRole,
+  isReservedSuperAdminName,
+  RolePermissions,
+  TeamPermissions,
+  UserPermissions,
+} from "@repo/rbac";
 import { prisma } from "@repo/database";
 
 import { requireAdminPortalAuth } from "../../middleware/auth";
@@ -128,6 +135,12 @@ export async function rolesRoutes(app: FastifyInstance) {
       try {
         const data = createRoleSchema.parse(request.body);
 
+        if (isReservedSuperAdminName(data.name)) {
+          return reply.status(400).send({
+            error: "The Super Admin role name is reserved for the canonical system role.",
+          });
+        }
+
         // Check if role name already exists
         const existing = await prisma.role.findFirst({
           where: { name: { equals: data.name.trim(), mode: "insensitive" } },
@@ -223,8 +236,14 @@ export async function rolesRoutes(app: FastifyInstance) {
           return reply.status(400).send({ error: "System role names cannot be modified." });
         }
 
+        if (!existing.isSystem && data.name !== undefined && isReservedSuperAdminName(data.name)) {
+          return reply.status(400).send({
+            error: "Custom roles cannot be renamed to the reserved Super Admin name.",
+          });
+        }
+
         if (
-          existing.name === "Super Admin" &&
+          isCanonicalSuperAdminRole(existing) &&
           (data.permissionKeys !== undefined || data.permissions !== undefined)
         ) {
           return reply.status(400).send({

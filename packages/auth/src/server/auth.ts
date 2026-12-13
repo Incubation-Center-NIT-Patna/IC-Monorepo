@@ -17,49 +17,41 @@ const trustedOrigins = rawOrigins
   .map((o) => o.trim())
   .filter(Boolean);
 
-const allowedDomainsRaw = process.env.GOOGLE_ALLOWED_DOMAINS ?? "nitp.ac.in";
-const allowedGoogleDomains = allowedDomainsRaw
-  .split(",")
-  .map((d) => d.trim().toLowerCase().replace(/^@/, ""))
-  .filter(Boolean);
+export function parseAllowedGoogleDomains(raw?: string): string[] {
+  const source = raw && raw.trim() ? raw : "nitp.ac.in";
+  const parsed = source
+    .split(",")
+    .map((d) => d.trim().toLowerCase().replace(/^@/, ""))
+    .filter((d) => Boolean(d) && d.includes("."));
+  return parsed.length > 0 ? parsed : ["nitp.ac.in"];
+}
+
+const allowedGoogleDomains = parseAllowedGoogleDomains(
+  process.env.GOOGLE_ALLOWED_DOMAINS,
+);
 
 /**
  * Platform policy:
  * Allow Google accounts from configured institutional domains (defaults to nitp.ac.in).
+ * Fails closed whenever the domain list is empty or malformed.
  */
-export function isAllowedGoogleEmail(email: string | null | undefined): boolean {
+export function isAllowedGoogleEmail(
+  email: string | null | undefined,
+  domains: readonly string[] = allowedGoogleDomains,
+): boolean {
   if (!email || typeof email !== "string") return false;
+  if (!domains || domains.length === 0) return false;
   const normalized = email.trim().toLowerCase();
   const parts = normalized.split("@");
   if (parts.length !== 2) return false;
   const [local, domain] = parts;
   if (!local || !domain || !domain.includes(".")) return false;
-  if (allowedGoogleDomains.length === 0) return true;
-  return allowedGoogleDomains.includes(domain);
+  return domains.includes(domain);
 }
 
-const adminPortalOrigin = (process.env.ADMIN_PORTAL_URL || "").trim().replace(/\/+$/, "");
-const eventsPortalOrigin = (process.env.EVENTS_PORTAL_URL || "").trim().replace(/\/+$/, "");
-
-function isEventsPortalContext(ctx: any): boolean {
-  const headers = ctx?.headers || ctx?.request?.headers;
-  const getHeader = (name: string): string => {
-    if (!headers) return "";
-    if (typeof headers.get === "function") return headers.get(name) || "";
-    const val = headers[name] ?? headers[name.toLowerCase()];
-    return Array.isArray(val) ? val[0] || "" : String(val || "");
-  };
-
-  const origin = getHeader("origin").replace(/\/+$/, "");
-  const referer = getHeader("referer");
-  if (
-    eventsPortalOrigin &&
-    (origin === eventsPortalOrigin || referer.startsWith(eventsPortalOrigin))
-  ) {
-    return true;
-  }
-
-  return false;
+function isEmailPasswordAuthPath(ctx: any): boolean {
+  const path = typeof ctx?.path === "string" ? ctx.path.toLowerCase() : "";
+  return path.includes("/sign-in/email") || path.includes("/sign-up/email");
 }
 
 const authBaseUrl = requireEnv("BETTER_AUTH_URL");
@@ -143,8 +135,9 @@ export const auth = betterAuth({
     user: {
       create: {
         before: async (user, ctx) => {
-          // Events portal allows open participant registration; admin portal requires pre-registration + allowed Google domain
-          if (isEventsPortalContext(ctx)) {
+          // Email/password self-registration is strictly for Events Portal participants.
+          // Never trust Origin/Referer headers to classify users or bypass Admin Portal rules.
+          if (isEmailPasswordAuthPath(ctx)) {
             return {
               data: {
                 ...user,
@@ -216,26 +209,52 @@ export const auth = betterAuth({
             });
           }
 
-          if (!isEventsPortalContext(ctx) && targetUser.userType !== "ADMIN_USER") {
-            throw new APIError("FORBIDDEN", {
-              message:
-                "Access denied. Admin Portal access is restricted to authorized administrative accounts.",
+          if (targetUser.userType === "ADMIN_USER") {
+            if (isEmailPasswordAuthPath(ctx)) {
+              throw new APIError("FORBIDDEN", {
+                message: "Admin Portal accounts must authenticate using Google OAuth.",
+              });
+            }
+
+            if (!targetUser.emailVerified) {
+              throw new APIError("FORBIDDEN", {
+                message:
+                  "Email address is not verified. Please complete verification before signing in.",
+              });
+            }
+
+            if (!isAllowedGoogleEmail(targetUser.email)) {
+              throw new APIError("FORBIDDEN", {
+                message:
+                  "Access denied. A valid organizational Google account email is required to establish a session.",
+              });
+            }
+
+            const googleAccount = await prisma.account.findFirst({
+              where: { userId: targetUser.id, providerId: "google" },
+              select: { id: true },
             });
+
+            if (!googleAccount) {
+              throw new APIError("FORBIDDEN", {
+                message:
+                  "Admin Portal accounts must authenticate with a linked Google OAuth account.",
+              });
+            }
+
+            return;
           }
 
-          if (!isEventsPortalContext(ctx) && !targetUser.emailVerified) {
-            throw new APIError("FORBIDDEN", {
-              message:
-                "Email address is not verified. Please complete verification before signing in.",
-            });
+          if (targetUser.userType === "EVENT_PARTICIPANT") {
+            // Event participants may establish a session for Events Portal;
+            // Admin Portal API middleware (requireAdminPortalAuth) rejects them with 403.
+            return;
           }
 
-          if (!isEventsPortalContext(ctx) && !isAllowedGoogleEmail(targetUser.email)) {
-            throw new APIError("FORBIDDEN", {
-              message:
-                "Access denied. A valid Google account email is required to establish a session.",
-            });
-          }
+          throw new APIError("FORBIDDEN", {
+            message:
+              "Access denied. Admin Portal access is restricted to authorized administrative accounts.",
+          });
         },
       },
     },

@@ -32,15 +32,19 @@ const schema = z.object({
       error: "GOOGLE_URL is required for Google OAuth callback",
     })
     .url(),
-  GOOGLE_ALLOWED_DOMAINS: z.string().optional(),
+  GOOGLE_ALLOWED_DOMAINS: z
+    .string()
+    .optional()
+    .transform((v) => v?.trim() || "nitp.ac.in"),
   ADMIN_PORTAL_URL: z
     .string()
     .url()
     .default("http://localhost:3007"),
   EVENTS_PORTAL_URL: z
     .string()
-    .url()
-    .optional(),
+    .optional()
+    .transform((v) => v?.trim() || undefined)
+    .pipe(z.string().url().optional()),
   CORS_ORIGIN: z
     .string()
     .transform((s) =>
@@ -86,9 +90,21 @@ const schema = z.object({
   CLOUDINARY_API_KEY: z.string().optional(),
   CLOUDINARY_API_SECRET: z.string().optional(),
   CLOUDINARY_URL: z.string().optional(),
+}).superRefine((data, ctx) => {
+  if (data.NODE_ENV === "production" && !data.EVENTS_PORTAL_URL) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["EVENTS_PORTAL_URL"],
+      message: "EVENTS_PORTAL_URL is required in production.",
+    });
+  }
 });
 
-const parsed = schema.safeParse(process.env);
+export function validateEnv(input: Record<string, string | undefined>) {
+  return schema.safeParse(input);
+}
+
+const parsed = validateEnv(process.env);
 
 if (!parsed.success) {
   console.error("❌ Invalid environment variables:");

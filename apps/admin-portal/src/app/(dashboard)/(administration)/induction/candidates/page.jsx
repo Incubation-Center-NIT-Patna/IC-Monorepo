@@ -106,10 +106,13 @@ export default function InductionPortalOverviewPage() {
 
     try {
       setCreatingUserId(cand.id);
-      await apiClient.post(`/induction/applications/${cand.id}/create-user`, {});
+      const res = await apiClient.post(`/induction/applications/${cand.id}/create-user`, {});
+      const pendingMsg = res?.claimRequired
+        ? `Candidate account created for ${cand.name} (pending email verification).`
+        : `Candidate account linked for ${cand.name}.`;
       setToast({
         type: 'success',
-        message: `User account created successfully for ${cand.name}. They are now added to Team Members!`,
+        message: pendingMsg,
       });
       await loadData();
     } catch (err) {
@@ -391,8 +394,8 @@ export default function InductionPortalOverviewPage() {
           isOpen={Boolean(createUserConfirmCand)}
           onClose={() => setCreateUserConfirmCand(null)}
           onConfirm={confirmCreateUser}
-          title="Create User Account"
-          message={`Create system User account for selected candidate "${createUserConfirmCand?.name}" (${createUserConfirmCand?.email})?`}
+          title="Create Candidate Account"
+          message={`Create a candidate account for "${createUserConfirmCand?.name}" (${createUserConfirmCand?.email})? They will receive an email verification link and will not be added to Team Members automatically.`}
           confirmText="Create User"
           variant="primary"
         />

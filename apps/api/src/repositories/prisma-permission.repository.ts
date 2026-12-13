@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@repo/database";
 import {
+  isCanonicalSuperAdminRole,
   type PermissionDefinition,
   type PermissionRepository,
   type PermissionAction,
@@ -57,8 +58,7 @@ export class PrismaPermissionRepository implements PermissionRepository {
     };
 
     for (const userRole of userRoles) {
-      const normRole = userRole.role.name.trim().toLowerCase();
-      if (userRole.role.isSystem && normRole === "super admin") {
+      if (isCanonicalSuperAdminRole(userRole.role)) {
         isSuperAdmin = true;
       }
 
