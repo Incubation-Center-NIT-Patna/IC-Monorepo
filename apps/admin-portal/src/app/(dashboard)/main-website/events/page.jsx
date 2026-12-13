@@ -1,15 +1,16 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
-import { ContentService } from '@/services/main-website/contentService';
-import { CategoryService } from '@/services/main-website/categoryService';
+import React, { useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { PERMISSIONS } from '@/constants/rbac';
 import ProtectedRoute from '@/components/auth/ProtectedRoute';
 import DataTable from '@/components/Common/DataTable';
 import ImageUploader from '@/components/Common/ImageUploader';
-import PageHeader from '@/components/common/PageHeader';
-import { Button, Input, Select, RichTextEditor, Badge, Card, ConfirmModal } from '@/components/ui';
+import PageHeader from '@/components/Common/PageHeader';
+import Toast from '@/components/Common/Toast';
+import Modal from '@/components/Common/Modal';
+import CmsFormModal from '@/components/Common/CmsFormModal';
+import { Button, Input, Select, RichTextEditor, SafeHtml, Badge, ConfirmModal } from '@/components/ui';
 import {
   CalendarDays,
   Plus,
@@ -22,6 +23,7 @@ import {
   Users,
   CheckCircle2,
 } from '@/components/icons';
+import { useCmsSection } from '@/hooks/useCmsSection';
 
 const EMPTY_FORM = {
   title: '',
@@ -45,15 +47,24 @@ const EMPTY_FORM = {
 
 export default function EventsManagementPage() {
   const { isSuperAdmin } = useAuth();
-  const [events, setEvents] = useState([]);
-  const [categories, setCategories] = useState([]);
+  const {
+    items: events,
+    categories,
+    toast,
+    setToast,
+    deleteId,
+    setDeleteId,
+    saveItem,
+    confirmDelete,
+    addCategory,
+  } = useCmsSection('events', { hasCategories: true, label: 'Event' });
   const [newCatInput, setNewCatInput] = useState('');
   const [showAddCat, setShowAddCat] = useState(false);
   const [formError, setFormError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
-  const [deleteId, setDeleteId] = useState(null);
   const [selectedEvent, setSelectedEvent] = useState(null);
 
   const [formData, setFormData] = useState(EMPTY_FORM);
@@ -66,32 +77,13 @@ export default function EventsManagementPage() {
     logoUrl: '',
   });
 
-  const loadData = useCallback(async () => {
-    try {
-      const [items, cats] = await Promise.all([
-        ContentService.getItems('events'),
-        CategoryService.getCategories('events'),
-      ]);
-      setEvents(items || []);
-      setCategories(cats || []);
-    } catch (err) {
-      console.error('Failed to load events:', err);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
-
   const handleAddCategory = async () => {
-    if (!newCatInput.trim()) return;
-    const updated = await CategoryService.addCategory('events', newCatInput);
-    if (updated) {
-      setCategories(updated);
-      setFormData((prev) => ({ ...prev, category: newCatInput.trim() }));
+    const val = await addCategory(newCatInput);
+    if (val) {
+      setFormData((prev) => ({ ...prev, category: val }));
+      setNewCatInput('');
+      setShowAddCat(false);
     }
-    setNewCatInput('');
-    setShowAddCat(false);
   };
 
   const handleOpenAdd = () => {
@@ -214,29 +206,21 @@ export default function EventsManagementPage() {
       eligibility: formData.eligibility.trim() || null,
     };
 
+    setIsSubmitting(true);
     try {
-      if (editingItem) {
-        await ContentService.updateItem('events', editingItem.id, payload);
-      } else {
-        await ContentService.addItem('events', payload);
-      }
-      await loadData();
+      await saveItem(editingItem?.id, payload);
       setIsModalOpen(false);
     } catch (err) {
-      setFormError(err?.response?.data?.error || err?.message || 'Failed to save event.');
+      setFormError(err?.message || 'Failed to save event.');
+    } finally {
+      setIsSubmitting(false);
     }
-  };
-
-  const handleConfirmDelete = async () => {
-    if (!deleteId) return;
-    await ContentService.deleteItem('events', deleteId);
-    await loadData();
-    setDeleteId(null);
   };
 
   return (
     <ProtectedRoute requiredPermission={PERMISSIONS.MANAGE_EVENTS}>
       <div className="space-y-5 animate-in fade-in duration-200">
+        <Toast toast={toast} onClose={() => setToast(null)} />
         <PageHeader
           icon={CalendarDays}
           title="Manage Events"
@@ -387,39 +371,36 @@ export default function EventsManagementPage() {
         <ConfirmModal
           isOpen={Boolean(deleteId)}
           onClose={() => setDeleteId(null)}
-          onConfirm={handleConfirmDelete}
+          onConfirm={confirmDelete}
           title="Delete Event"
           message="Are you sure you want to delete this event? It will be removed from the main website."
         />
 
         {/* View Full Event Details Modal */}
-        {selectedEvent && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 dark:bg-black/75 backdrop-blur-xs animate-in fade-in">
-            <div className="w-full max-w-3xl max-h-[90vh] overflow-y-auto my-auto rounded-lg bg-white dark:bg-[#0B0D13] border border-slate-200 dark:border-[#1B202C] p-6 shadow-xl space-y-4 animate-in zoom-in-95 font-sans">
-              <div className="flex items-start justify-between pb-3 border-b border-slate-200 dark:border-[#1B202C]">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <Badge variant="blue">{selectedEvent.category}</Badge>
-                  <Badge variant="slate">{selectedEvent.mode || 'In-Person'}</Badge>
-                  <Badge
-                    variant={
-                      selectedEvent.status === 'Upcoming'
-                        ? 'emerald'
-                        : selectedEvent.status === 'Live Today' ||
-                          selectedEvent.status === 'Ongoing'
-                        ? 'amber'
-                        : 'slate'
-                    }
-                    showDot
-                  >
-                    {selectedEvent.status}
-                  </Badge>
-                </div>
-                <button
-                  onClick={() => setSelectedEvent(null)}
-                  className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800"
+        <Modal
+          isOpen={!!selectedEvent}
+          onClose={() => setSelectedEvent(null)}
+          title={selectedEvent?.title || 'Event Details'}
+          maxWidth="max-w-3xl"
+        >
+          {selectedEvent && (
+            <div className="space-y-4">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Badge variant="blue">{selectedEvent.category}</Badge>
+                <Badge variant="slate">{selectedEvent.mode || 'In-Person'}</Badge>
+                <Badge
+                  variant={
+                    selectedEvent.status === 'Upcoming'
+                      ? 'emerald'
+                      : selectedEvent.status === 'Live Today' ||
+                        selectedEvent.status === 'Ongoing'
+                      ? 'amber'
+                      : 'slate'
+                  }
+                  showDot
                 >
-                  <X className="w-5 h-5" />
-                </button>
+                  {selectedEvent.status}
+                </Badge>
               </div>
 
               {selectedEvent.image && (
@@ -433,14 +414,11 @@ export default function EventsManagementPage() {
                 </div>
               )}
 
-              <div>
-                <h2 className="text-lg font-bold text-slate-900 dark:text-white">{selectedEvent.title}</h2>
-                {selectedEvent.tagline && (
-                  <p className="text-xs font-medium text-[#1E40AF] dark:text-blue-400 mt-0.5">
-                    {selectedEvent.tagline}
-                  </p>
-                )}
-              </div>
+              {selectedEvent.tagline && (
+                <p className="text-xs font-medium text-[#1E40AF] dark:text-blue-400">
+                  {selectedEvent.tagline}
+                </p>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-md bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 text-xs">
                 <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
@@ -478,9 +456,9 @@ export default function EventsManagementPage() {
               </div>
 
               {selectedEvent.description && (
-                <div
+                <SafeHtml
+                  html={selectedEvent.description}
                   className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed prose prose-xs dark:prose-invert max-w-none bg-slate-50/70 dark:bg-slate-900/60 p-3 rounded border border-slate-100 dark:border-slate-800"
-                  dangerouslySetInnerHTML={{ __html: selectedEvent.description }}
                 />
               )}
 
@@ -557,30 +535,36 @@ export default function EventsManagementPage() {
                 </Button>
               </div>
             </div>
-          </div>
-        )}
+          )}
+        </Modal>
 
         {/* Create / Edit Event Modal */}
-        {isModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 dark:bg-black/80 animate-in fade-in">
-            <div className="w-full max-w-4xl max-h-[90vh] overflow-y-auto my-auto rounded-lg bg-white dark:bg-[#0E131D] border border-slate-200 dark:border-[#28354E] p-6 sm:p-7 shadow-lg dark:shadow-[0_12px_32px_rgba(0,0,0,0.65)] dark:ring-1 dark:ring-white/[0.06] space-y-5 animate-in zoom-in-95 font-sans">
-              <Card.Header>
-                <Card.Title>{editingItem ? 'Edit Event' : 'Create New Event'}</Card.Title>
-                <button
-                  onClick={() => setIsModalOpen(false)}
-                  className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-white rounded-md hover:bg-slate-100 dark:hover:bg-[#121622] cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </Card.Header>
-
-              <form onSubmit={handleSave} className="space-y-5">
-                {formError && (
-                  <div className="p-2.5 rounded-md bg-rose-50 dark:bg-red-500/15 border border-rose-200 dark:border-red-500/35 text-rose-700 dark:text-red-300 text-xs font-medium">
-                    {formError}
-                  </div>
-                )}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <CmsFormModal
+          isOpen={isModalOpen}
+          title={editingItem ? 'Edit Event' : 'Create New Event'}
+          onClose={() => setIsModalOpen(false)}
+          onSubmit={handleSave}
+          submitText="Save"
+          formError={formError}
+          maxWidth="max-w-4xl"
+          isSubmitting={isSubmitting}
+          extraActions={
+            editingItem ? (
+              <Button
+                type="button"
+                variant="danger"
+                onClick={() => {
+                  const idToDelete = editingItem.id;
+                  setIsModalOpen(false);
+                  setDeleteId(idToDelete);
+                }}
+              >
+                Remove
+              </Button>
+            ) : null
+          }
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <Input
                     label="Event Title"
                     required
@@ -853,38 +837,7 @@ export default function EventsManagementPage() {
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-[#1B202C]">
-                  {editingItem ? (
-                    <Button
-                      type="button"
-                      variant="danger"
-                      onClick={() => {
-                        const idToDelete = editingItem.id;
-                        setIsModalOpen(false);
-                        setDeleteId(idToDelete);
-                      }}
-                    >
-                      Remove
-                    </Button>
-                  ) : (
-                    <div />
-                  )}
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="outline"
-                      onClick={() => setIsModalOpen(false)}
-                    >
-                      Cancel
-                    </Button>
-                    <Button type="submit" variant="primary">
-                      Save
-                    </Button>
-                  </div>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
+        </CmsFormModal>
       </div>
     </ProtectedRoute>
   );

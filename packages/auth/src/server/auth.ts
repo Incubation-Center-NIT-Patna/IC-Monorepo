@@ -17,9 +17,15 @@ const trustedOrigins = rawOrigins
   .map((o) => o.trim())
   .filter(Boolean);
 
+const allowedDomainsRaw = process.env.GOOGLE_ALLOWED_DOMAINS ?? "nitp.ac.in";
+const allowedGoogleDomains = allowedDomainsRaw
+  .split(",")
+  .map((d) => d.trim().toLowerCase().replace(/^@/, ""))
+  .filter(Boolean);
+
 /**
  * Platform policy:
- * Allow verified Google accounts whose email is pre-registered in the database.
+ * Allow Google accounts from configured institutional domains (defaults to nitp.ac.in).
  */
 export function isAllowedGoogleEmail(email: string | null | undefined): boolean {
   if (!email || typeof email !== "string") return false;
@@ -27,7 +33,41 @@ export function isAllowedGoogleEmail(email: string | null | undefined): boolean 
   const parts = normalized.split("@");
   if (parts.length !== 2) return false;
   const [local, domain] = parts;
-  return Boolean(local && domain && domain.includes("."));
+  if (!local || !domain || !domain.includes(".")) return false;
+  if (allowedGoogleDomains.length === 0) return true;
+  return allowedGoogleDomains.includes(domain);
+}
+
+const adminPortalOrigin = (process.env.ADMIN_PORTAL_URL || "").trim().replace(/\/+$/, "");
+const eventsPortalOrigin = (process.env.EVENTS_PORTAL_URL || "").trim().replace(/\/+$/, "");
+
+function isEventsPortalContext(ctx: any): boolean {
+  const headers = ctx?.headers || ctx?.request?.headers;
+  const getHeader = (name: string): string => {
+    if (!headers) return "";
+    if (typeof headers.get === "function") return headers.get(name) || "";
+    const val = headers[name] ?? headers[name.toLowerCase()];
+    return Array.isArray(val) ? val[0] || "" : String(val || "");
+  };
+
+  if (getHeader("x-auth-portal").toLowerCase() === "events") return true;
+
+  const origin = getHeader("origin").replace(/\/+$/, "");
+  const referer = getHeader("referer");
+  if (eventsPortalOrigin && (origin === eventsPortalOrigin || referer.startsWith(eventsPortalOrigin))) {
+    return true;
+  }
+
+  // Email/password sign-up & sign-in are only used by events-portal (unless explicitly from admin-portal)
+  const reqUrl = String(ctx?.request?.url || ctx?.path || "");
+  if (
+    (reqUrl.includes("/sign-up/email") || reqUrl.includes("/sign-in/email")) &&
+    (!adminPortalOrigin || (origin !== adminPortalOrigin && !referer.startsWith(adminPortalOrigin)))
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 const authBaseUrl = requireEnv("BETTER_AUTH_URL");
@@ -57,8 +97,10 @@ export const auth = betterAuth({
   secret: authSecret,
   baseURL: authBaseUrl,
 
-  // STRICT POLICY: Non-Google authentication methods completely disabled
-  // emailAndPassword is not configured (disabled)
+  // Email/password enabled for events-portal; admin-portal remains Google-only
+  emailAndPassword: {
+    enabled: true,
+  },
   
   trustedOrigins,
   trustedProxies: true,
@@ -96,7 +138,12 @@ export const auth = betterAuth({
   databaseHooks: {
     user: {
       create: {
-        before: async (user) => {
+        before: async (user, ctx) => {
+          // Events portal allows open participant registration; admin portal requires pre-registration + allowed Google domain
+          if (isEventsPortalContext(ctx)) {
+            return;
+          }
+
           // Reject unverified Google accounts
           if (!user.emailVerified) {
             throw new APIError("FORBIDDEN", {
@@ -111,7 +158,7 @@ export const auth = betterAuth({
             });
           }
 
-          // Strict Policy: Open self-registration is disabled.
+          // Strict Policy for Admin Portal: Open self-registration is disabled.
           // The user's email MUST already be pre-registered in the database by a Super Admin or Developer.
           const existingPreRegistered = await prisma.user.findFirst({
             where: { email: { equals: user.email, mode: "insensitive" } },
@@ -135,8 +182,7 @@ export const auth = betterAuth({
     },
     session: {
       create: {
-        before: async (session) => {
-          // Verify that user exists, email is verified, not banned, and domain is @nitp.ac.in
+        before: async (session, ctx) => {
           const targetUser = await prisma.user.findUnique({
             where: { id: session.userId },
             select: { id: true, email: true, emailVerified: true, banned: true },
@@ -155,7 +201,7 @@ export const auth = betterAuth({
             });
           }
 
-          if (!isAllowedGoogleEmail(targetUser.email)) {
+          if (!isEventsPortalContext(ctx) && !isAllowedGoogleEmail(targetUser.email)) {
             throw new APIError("FORBIDDEN", {
               message:
                 "Access denied. A valid Google account email is required to establish a session.",

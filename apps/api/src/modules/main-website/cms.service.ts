@@ -1,5 +1,38 @@
 import { z } from "zod";
+import sanitizeHtml from "sanitize-html";
 import { prisma } from "@repo/database";
+import { getKolkataDateString } from "../../lib/date";
+import { resolveUserRole } from "../../middleware/activity-logger";
+
+const RICH_TEXT_FIELDS = ["description", "answer", "content", "eligibility", "message"] as const;
+
+const SANITIZE_HTML_OPTIONS: sanitizeHtml.IOptions = {
+  allowedTags: ["b", "i", "u", "a", "ul", "ol", "li", "p", "br", "h4", "mark", "strong", "em"],
+  allowedAttributes: {
+    a: ["href", "target", "rel"],
+  },
+  allowedSchemes: ["http", "https", "mailto"],
+  allowedSchemesAppliedToAttributes: ["href"],
+  transformTags: {
+    a: (tagName, attribs) => ({
+      tagName,
+      attribs: {
+        ...attribs,
+        rel: "noopener noreferrer",
+      },
+    }),
+  },
+};
+
+function sanitizeRichTextFields(data: Record<string, any>): any {
+  const sanitized = { ...data };
+  for (const field of RICH_TEXT_FIELDS) {
+    if (typeof sanitized[field] === "string") {
+      sanitized[field] = sanitizeHtml(sanitized[field], SANITIZE_HTML_OPTIONS);
+    }
+  }
+  return sanitized;
+}
 
 export interface ActorInfo {
   id: string;
@@ -156,6 +189,17 @@ const CMS_CATEGORY_LABELS: Record<string, string> = {
   queries: "Queries",
 };
 
+const SECTION_LABELS: Record<string, string> = {
+  notices: "Notice",
+  incubations: "Startup",
+  events: "Event",
+  talks: "Talk",
+  team: "Team Member",
+  gallery: "Gallery Item",
+  faqs: "FAQ",
+  queries: "Inquiry",
+};
+
 function getCmsCategory(section: string): string {
   return CMS_CATEGORY_LABELS[section] || section.charAt(0).toUpperCase() + section.slice(1);
 }
@@ -164,7 +208,7 @@ export const cmsService = {
   // 1. Generic Section Operations
   async getItems(
     section: string,
-    query: { tag?: string; category?: string; status?: string; active?: boolean } = {},
+    query: { tag?: string; category?: string; status?: string; active?: boolean; limit?: number | string } = {},
   ) {
     switch (section) {
       case "notices": {
@@ -187,7 +231,7 @@ export const cmsService = {
           },
         });
         if (query.active === true) {
-          const todayStr = new Date().toISOString().slice(0, 10);
+          const todayStr = getKolkataDateString();
           return items.filter((n) => !n.date || n.date.slice(0, 10) <= todayStr);
         }
         return items;
@@ -310,12 +354,15 @@ export const cmsService = {
           },
         });
 
-      case "queries":
+      case "queries": {
+        const parsedLimit = query.limit !== undefined ? parseInt(String(query.limit), 10) : NaN;
+        const take = Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : undefined;
         return prisma.cmsQuery.findMany({
           where: {
             ...(query.status ? { status: query.status } : {}),
           },
           orderBy: { createdAt: "desc" },
+          ...(take ? { take } : {}),
           select: {
             id: true,
             name: true,
@@ -331,6 +378,7 @@ export const cmsService = {
             createdAt: true,
           },
         });
+      }
 
       default:
         throw new Error(`Unknown CMS section: ${section}`);
@@ -361,7 +409,7 @@ export const cmsService = {
   },
 
   async createItem(section: string, rawData: any, actor: ActorInfo) {
-    const data = validateSectionPayload(section, rawData, false);
+    const data = sanitizeRichTextFields(validateSectionPayload(section, rawData, false));
     let created: any;
     let label = "";
 
@@ -402,11 +450,12 @@ export const cmsService = {
         throw new Error(`Unknown CMS section: ${section}`);
     }
 
+    const userRole = await resolveUserRole(actor.id);
     await prisma.systemActivityLog.create({
       data: {
         userId: actor.id,
         userName: actor.name || actor.email || "Administrator",
-        userRole: actor.role || "Admin",
+        userRole,
         action: `Added ${label}`,
         category: getCmsCategory(section),
         type: "cms-update",
@@ -419,7 +468,7 @@ export const cmsService = {
   },
 
   async updateItem(section: string, id: string, rawData: any, actor: ActorInfo) {
-    const data = validateSectionPayload(section, rawData, true);
+    const data = sanitizeRichTextFields(validateSectionPayload(section, rawData, true));
     let updated: any;
     let label = "";
 
@@ -466,11 +515,12 @@ export const cmsService = {
         throw new Error(`Unknown CMS section: ${section}`);
     }
 
+    const userRole = await resolveUserRole(actor.id);
     await prisma.systemActivityLog.create({
       data: {
         userId: actor.id,
         userName: actor.name || actor.email || "Administrator",
-        userRole: actor.role || "Admin",
+        userRole,
         action: `Updated ${label}`,
         category: getCmsCategory(section),
         type: "cms-update",
@@ -520,12 +570,13 @@ export const cmsService = {
       (deleted?.question ? deleted.question.slice(0, 40) : null) ||
       id;
 
+    const userRole = await resolveUserRole(actor.id);
     await prisma.systemActivityLog.create({
       data: {
         userId: actor.id,
         userName: actor.name || actor.email || "Administrator",
-        userRole: actor.role || "Admin",
-        action: `Deleted ${getCmsCategory(section).replace(/s$/, "")}: ${deletedLabel}`,
+        userRole,
+        action: `Deleted ${SECTION_LABELS[section] || getCmsCategory(section)}: ${deletedLabel}`,
         category: getCmsCategory(section),
         type: "cms-update",
         status: "Deleted",
@@ -563,11 +614,12 @@ export const cmsService = {
       },
     });
 
+    const userRole = await resolveUserRole(actor.id);
     await prisma.systemActivityLog.create({
       data: {
         userId: actor.id,
         userName: actor.name || actor.email || "Administrator",
-        userRole: actor.role || "Admin",
+        userRole,
         action: `Added category "${clean}" to ${moduleName}`,
         category: "Settings",
         type: "settings-updated",
@@ -586,11 +638,12 @@ export const cmsService = {
       },
     });
 
+    const userRole = await resolveUserRole(actor.id);
     await prisma.systemActivityLog.create({
       data: {
         userId: actor.id,
         userName: actor.name || actor.email || "Administrator",
-        userRole: actor.role || "Admin",
+        userRole,
         action: `Deleted category "${name}" from ${moduleName}`,
         category: "Settings",
         type: "settings-updated",

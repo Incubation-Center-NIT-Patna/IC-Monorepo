@@ -8,7 +8,7 @@ import ProtectedRoute from '@/components/auth/ProtectedRoute';
 import CardWrapper from '@/components/Common/CardWrapper';
 import DataTable from '@/components/Common/DataTable';
 import Toast from '@/components/Common/Toast';
-import PageHeader from '@/components/common/PageHeader';
+import PageHeader from '@/components/Common/PageHeader';
 import { ConfirmModal } from '@/components/ui';
 import {
   ClipboardCheck,
@@ -16,7 +16,6 @@ import {
   Clock,
   ArrowRight,
   GraduationCap,
-  History,
   Award,
   Sliders,
   RefreshCw,
@@ -40,25 +39,38 @@ export default function InductionPortalOverviewPage() {
   const [toast, setToast] = useState(null);
   const [createUserConfirmCand, setCreateUserConfirmCand] = useState(null);
   const [error, setError] = useState(null);
+  const [totalCandidates, setTotalCandidates] = useState(0);
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(10);
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState('createdAt');
+  const [sortOrder, setSortOrder] = useState('desc');
 
   const loadData = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
       const [appRes, statsRes] = await Promise.all([
-        CandidateService.fetchApplications({ page: 1, limit: 100 }),
+        CandidateService.fetchApplications({
+          page,
+          limit,
+          ...(search.trim() ? { search: search.trim() } : {}),
+          sortBy,
+          sortOrder,
+        }),
         CandidateService.fetchStats(),
       ]);
 
       if (appRes && appRes.candidates) {
         setCandidates(appRes.candidates);
+        setTotalCandidates(appRes.pagination?.total ?? appRes.candidates.length);
       }
       if (statsRes) {
         setStats({
-          total: statsRes.total ?? statsRes.totalApplicants ?? 0,
-          interviewed: statsRes.interviewed ?? statsRes.shortlisted ?? 0,
-          selected: statsRes.selected ?? statsRes.accepted ?? 0,
-          inReview: statsRes.inReview ?? statsRes.pending ?? 0,
+          total: statsRes.total,
+          interviewed: statsRes.shortlisted,
+          selected: statsRes.accepted,
+          inReview: statsRes.pending,
         });
       }
     } catch (err) {
@@ -69,10 +81,16 @@ export default function InductionPortalOverviewPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [page, limit, search, sortBy, sortOrder]);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   const handleCreateUser = (cand) => {
@@ -332,12 +350,37 @@ export default function InductionPortalOverviewPage() {
             data={candidates}
             columns={columns}
             searchPlaceholder="Search candidates by name, roll, domain, or branch..."
-            searchKeys={['name', 'rollNo', 'branch', 'domain', 'status']}
             defaultPageSize={10}
             pageSizeOptions={[10, 25, 50, 100]}
             emptyMessage={
               isLoading ? 'Loading candidates...' : 'No candidate records found.'
             }
+            serverSide={{
+              total: totalCandidates,
+              page,
+              limit,
+              search,
+              sortBy,
+              sortOrder,
+              onPageChange: setPage,
+              onLimitChange: (nextLimit) => {
+                setLimit(nextLimit);
+                setPage(1);
+              },
+              onSearchChange: (nextSearch) => {
+                setSearch(nextSearch);
+                setPage(1);
+              },
+              onSortChange: ({ key, direction }) => {
+                const mappedKey =
+                  key === 'name' || key === 'priority' || key === 'createdAt'
+                    ? key
+                    : 'createdAt';
+                setSortBy(mappedKey);
+                setSortOrder(direction);
+                setPage(1);
+              },
+            }}
           />
 
         </div>

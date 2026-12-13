@@ -15,7 +15,7 @@ export async function seedInduction(prisma: PrismaClient): Promise<void> {
     {
       id: "team-faculty",
       name: "Faculty Team",
-      description: "Professor-In-Charge, Faculty Advisors, and Faculty Mentors",
+      description: "Professor in Charge, Co PI Patna, Co PI Bihta, and Faculty Mentors",
       type: "FACULTY" as const,
       order: 1,
     },
@@ -229,13 +229,6 @@ export async function seedInduction(prisma: PrismaClient): Promise<void> {
       update: { rawScore: c.score },
     });
   }
-
-  // Delete any leftover student test user records from previous turns
-  await prisma.user.deleteMany({
-    where: {
-      email: { in: ["aarav.sharma@nitp.ac.in", "sneha.kumari@nitp.ac.in"] },
-    },
-  });
 
   console.log(`✅ Seeded ${candidateSeeds.length} distinct induction candidates (app-101 and app-102)\n`);
 }

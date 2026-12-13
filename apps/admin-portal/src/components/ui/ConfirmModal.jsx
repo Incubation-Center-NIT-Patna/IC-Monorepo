@@ -1,9 +1,12 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, CheckCircle2, Info, X } from '@/components/icons';
 import Button from './Button';
+
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 const MODAL_THEMES = {
   danger: {
@@ -47,6 +50,52 @@ export default function ConfirmModal({
   confirmVariant = 'danger',
   isLoading = false,
 }) {
+  const titleId = useId();
+  const dialogRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const previouslyFocused = document.activeElement;
+    const dialogEl = dialogRef.current;
+    const focusables = dialogEl ? Array.from(dialogEl.querySelectorAll(FOCUSABLE_SELECTOR)) : [];
+    focusables[0]?.focus();
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (!isLoading) {
+          e.preventDefault();
+          onClose?.();
+        }
+        return;
+      }
+
+      if (e.key === 'Tab' && dialogEl) {
+        const currentFocusables = Array.from(dialogEl.querySelectorAll(FOCUSABLE_SELECTOR));
+        if (currentFocusables.length === 0) return;
+
+        const first = currentFocusables[0];
+        const last = currentFocusables[currentFocusables.length - 1];
+
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
+        previouslyFocused.focus();
+      }
+    };
+  }, [isOpen, isLoading, onClose]);
+
   if (!isOpen || typeof document === 'undefined') return null;
 
   const resolvedVariant = variant || confirmVariant || 'danger';
@@ -63,9 +112,11 @@ export default function ConfirmModal({
         onClick={onClose}
       />
       <div
+        ref={dialogRef}
         className={`relative z-10 w-full max-w-sm rounded-lg border ${theme.cardBorder} bg-white dark:bg-[#0E131D] p-5 shadow-lg dark:shadow-[0_12px_32px_rgba(0,0,0,0.65)] dark:ring-1 dark:ring-white/[0.06] space-y-4 font-sans agy-modal-in`}
         role="dialog"
         aria-modal="true"
+        aria-labelledby={titleId}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-[#1B202C] pb-3">
@@ -75,10 +126,11 @@ export default function ConfirmModal({
             >
               <IconComponent className="w-4 h-4" />
             </span>
-            <span>{title}</span>
+            <span id={titleId}>{title}</span>
           </div>
           <button
             type="button"
+            aria-label="Close modal"
             onClick={onClose}
             className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#121622] cursor-pointer"
           >

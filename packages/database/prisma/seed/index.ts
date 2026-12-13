@@ -19,13 +19,12 @@ async function main() {
 
   await seedSuperAdmin(prisma);
 
-  await seedEvents(prisma);
-
-  await seedInduction(prisma);
-
-  await seedCms(prisma);
-
-  await seedTeams(prisma);
+  if (process.env.NODE_ENV !== "production") {
+    await seedEvents(prisma);
+    await seedInduction(prisma);
+    await seedCms(prisma);
+    await seedTeams(prisma);
+  }
 
   console.log("\n🎉 Database seed completed.");
 }

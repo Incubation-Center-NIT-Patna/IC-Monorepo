@@ -51,8 +51,8 @@ export const updateRoundSchema = z.object({
 
 export const parameterInputSchema = z.object({
   id: z.string().min(1).optional(),
-  parameterName: z.string().min(1).max(100),
-  weighttage: z.coerce.number().int().min(1).max(100),
+  name: z.string().min(1).max(100),
+  weight: z.coerce.number().int().min(1).max(100),
 });
 
 export const saveParametersSchema = z.object({

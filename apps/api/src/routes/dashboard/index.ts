@@ -1,14 +1,31 @@
 import type { FastifyPluginAsync } from "fastify";
 import { prisma } from "@repo/database";
 import { requireAuth } from "../../middleware/auth";
-import { getVisibleActivityLogScope } from "../../middleware/team-rbac";
+import { hasAnyTeamPermission } from "../../middleware/team-rbac";
+import { permissionService } from "../../rbac";
+
+async function canReadCmsQueries(userId: string): Promise<boolean> {
+  const auth = await permissionService.getAuthorizationContext(userId);
+  if (auth.isSuperAdmin) return true;
+  const keys = new Set(auth.permissions.map((p) => p.key));
+  if (
+    keys.has("cms:read:any") ||
+    keys.has("cms:manage:any") ||
+    keys.has("cms_queries:read:any") ||
+    keys.has("cms_queries:manage:any") ||
+    keys.has("manage:queries")
+  ) {
+    return true;
+  }
+  return hasAnyTeamPermission(userId, "cms_queries", "view");
+}
 
 export const dashboardRoutes: FastifyPluginAsync = async (app) => {
   app.addHook("preHandler", requireAuth);
 
   app.get("/stats", async (request, reply) => {
     const user = (request as any).user;
-    const activityScope = await getVisibleActivityLogScope(user.id);
+    const hasQueriesRead = await canReadCmsQueries(user.id);
 
     const [
       totalUsers,
@@ -19,7 +36,6 @@ export const dashboardRoutes: FastifyPluginAsync = async (app) => {
       pendingQueries,
       applicationGroups,
       recentQueries,
-      recentActivities,
     ] = await Promise.all([
       prisma.user.count(),
       prisma.cmsNotice.count({ where: { active: true } }),
@@ -44,30 +60,11 @@ export const dashboardRoutes: FastifyPluginAsync = async (app) => {
           id: true,
           name: true,
           email: true,
-          phone: true,
+          ...(hasQueriesRead ? { phone: true, message: true } : {}),
           domain: true,
           stage: true,
-          message: true,
           status: true,
           createdAt: true,
-        },
-      }),
-      prisma.systemActivityLog.findMany({
-        where:
-          activityScope.allowedUserIds !== null
-            ? { userId: { in: activityScope.allowedUserIds } }
-            : undefined,
-        orderBy: { timestamp: "desc" },
-        take: 5,
-        select: {
-          id: true,
-          userName: true,
-          userRole: true,
-          action: true,
-          category: true,
-          type: true,
-          status: true,
-          timestamp: true,
         },
       }),
     ]);
@@ -108,17 +105,6 @@ export const dashboardRoutes: FastifyPluginAsync = async (app) => {
       recentQueries: recentQueries.map((q) => ({
         ...q,
         createdAt: q.createdAt.toISOString(),
-      })),
-      // Recent Activities preview (scoped by user hierarchy)
-      recentActivities: recentActivities.map((a) => ({
-        id: a.id,
-        user: a.userName,
-        role: a.userRole,
-        action: a.action,
-        category: a.category,
-        type: a.type,
-        status: a.status,
-        timestamp: a.timestamp.toISOString(),
       })),
     });
   });

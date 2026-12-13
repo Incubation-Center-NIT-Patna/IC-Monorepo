@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   CheckCircle2,
   AlertCircle,
@@ -40,15 +40,21 @@ const VARIANTS = {
  * Positioned at top-center.
  */
 export default function Toast({ toast, onClose, duration = 3000 }) {
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   useEffect(() => {
     if (!toast?.message) return;
 
     const timer = setTimeout(() => {
-      if (onClose) onClose();
+      onCloseRef.current?.();
     }, duration);
 
     return () => clearTimeout(timer);
-  }, [toast?.message, toast?.type, duration, onClose]);
+  }, [toast?.message, toast?.type, duration]);
 
   if (!toast?.message) return null;
 

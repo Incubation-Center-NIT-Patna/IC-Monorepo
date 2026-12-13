@@ -27,15 +27,24 @@ export default function DataTable({
   onRowClick = null,
   emptyMessage = 'No records found matching your criteria.',
   className = '',
+  serverSide = null,
 }) {
+  const isServer = Boolean(serverSide);
   const [search, setSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(defaultPageSize);
   const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
 
-  // 1. Search Filtering
+  const activeSearch = isServer ? (serverSide.search ?? '') : search;
+  const activePage = isServer ? (serverSide.page ?? 1) : currentPage;
+  const activePageSize = isServer ? (serverSide.limit ?? defaultPageSize) : pageSize;
+  const activeSortConfig = isServer
+    ? { key: serverSide.sortBy ?? null, direction: serverSide.sortOrder ?? 'asc' }
+    : sortConfig;
+
+  // 1. Search Filtering (client-side only)
   const filteredData = useMemo(() => {
-    if (!search.trim()) return data;
+    if (isServer || !search.trim()) return data;
     const query = search.toLowerCase().trim();
 
     return data.filter((item) => {
@@ -49,11 +58,11 @@ export default function DataTable({
         (val) => val !== undefined && val !== null && String(val).toLowerCase().includes(query)
       );
     });
-  }, [data, search, searchKeys]);
+  }, [isServer, data, search, searchKeys]);
 
-  // 2. Column Sorting
+  // 2. Column Sorting (client-side only)
   const sortedData = useMemo(() => {
-    if (!sortConfig.key) return filteredData;
+    if (isServer || !sortConfig.key) return filteredData;
 
     return [...filteredData].sort((a, b) => {
       const aVal = a[sortConfig.key];
@@ -73,37 +82,40 @@ export default function DataTable({
         ? strA.localeCompare(strB)
         : strB.localeCompare(strA);
     });
-  }, [filteredData, sortConfig]);
+  }, [isServer, filteredData, sortConfig]);
 
   // 3. Pagination
-  const totalItems = sortedData.length;
-  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const totalItems = isServer ? (serverSide.total ?? data.length) : sortedData.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / activePageSize));
 
   const paginatedData = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
-    return sortedData.slice(start, start + pageSize);
-  }, [sortedData, currentPage, pageSize]);
+    if (isServer) return data;
+    const start = (activePage - 1) * activePageSize;
+    return sortedData.slice(start, start + activePageSize);
+  }, [isServer, data, sortedData, activePage, activePageSize]);
 
   const handleSort = (key, sortable) => {
     if (sortable === false) return;
-    setSortConfig((prev) => {
-      if (prev.key === key) {
-        return {
-          key,
-          direction: prev.direction === 'asc' ? 'desc' : 'asc',
-        };
-      }
-      return { key, direction: 'asc' };
-    });
+    const nextDirection =
+      activeSortConfig.key === key && activeSortConfig.direction === 'asc' ? 'desc' : 'asc';
+    if (isServer) {
+      serverSide.onSortChange?.({ key, direction: nextDirection });
+      return;
+    }
+    setSortConfig({ key, direction: nextDirection });
   };
 
   const goToPage = (page) => {
     const pageNum = Math.max(1, Math.min(page, totalPages));
+    if (isServer) {
+      serverSide.onPageChange?.(pageNum);
+      return;
+    }
     setCurrentPage(pageNum);
   };
 
-  const startIndex = totalItems === 0 ? 0 : (currentPage - 1) * pageSize + 1;
-  const endIndex = Math.min(currentPage * pageSize, totalItems);
+  const startIndex = totalItems === 0 ? 0 : (activePage - 1) * activePageSize + 1;
+  const endIndex = Math.min(activePage * activePageSize, totalItems);
 
   return (
     <div className={`space-y-3 ${className}`}>
@@ -115,10 +127,15 @@ export default function DataTable({
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
             <input
               type="text"
-              value={search}
+              value={activeSearch}
               onChange={(e) => {
-                setSearch(e.target.value);
-                setCurrentPage(1);
+                const nextVal = e.target.value;
+                if (isServer) {
+                  serverSide.onSearchChange?.(nextVal);
+                } else {
+                  setSearch(nextVal);
+                  setCurrentPage(1);
+                }
               }}
               placeholder={searchPlaceholder}
               className="w-full pl-8 pr-3 py-2 text-xs rounded-md border border-slate-200 dark:border-[#263047] bg-white dark:bg-[#0B0D13] text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-400 focus:outline-none focus:border-[#1E40AF] dark:focus:border-blue-500 focus:ring-1 focus:ring-[#1E40AF]/30 dark:focus:ring-blue-500/30 transition-all"
@@ -132,10 +149,15 @@ export default function DataTable({
           <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 shrink-0">
             <span>Show:</span>
             <select
-              value={pageSize}
+              value={activePageSize}
               onChange={(e) => {
-                setPageSize(Number(e.target.value));
-                setCurrentPage(1);
+                const nextSize = Number(e.target.value);
+                if (isServer) {
+                  serverSide.onLimitChange?.(nextSize);
+                } else {
+                  setPageSize(nextSize);
+                  setCurrentPage(1);
+                }
               }}
               className="px-2.5 py-1.5 text-xs font-semibold rounded-md border border-slate-200 dark:border-[#263047] bg-white dark:bg-[#0B0D13] text-slate-800 dark:text-white focus:outline-none focus:border-[#1E40AF] dark:focus:border-blue-500 cursor-pointer"
             >
@@ -157,7 +179,7 @@ export default function DataTable({
             <thead className="bg-slate-50/90 dark:bg-[#07090E] text-slate-500 dark:text-slate-300 font-bold uppercase tracking-wider text-[10px] border-b border-slate-200 dark:border-[#1B202C]">
               <tr>
                 {columns.map((col) => {
-                  const isSorted = sortConfig.key === col.key;
+                  const isSorted = activeSortConfig.key === col.key;
                   const isSortable = col.sortable !== false;
 
                   return (
@@ -180,7 +202,7 @@ export default function DataTable({
                         <span>{col.header}</span>
                         {isSortable && isSorted && (
                           <span className="text-[#1E40AF] dark:text-blue-400">
-                            {sortConfig.direction === 'asc' ? '↑' : '↓'}
+                            {activeSortConfig.direction === 'asc' ? '↑' : '↓'}
                           </span>
                         )}
                       </div>
@@ -230,8 +252,8 @@ export default function DataTable({
           {/* Pagination Navigation Buttons */}
           <div className="flex items-center gap-1">
             <button
-              onClick={() => goToPage(currentPage - 1)}
-              disabled={currentPage === 1}
+              onClick={() => goToPage(activePage - 1)}
+              disabled={activePage === 1}
               className="p-1.5 rounded-md border border-slate-200 dark:border-[#263047] bg-white dark:bg-[#121622] text-slate-700 dark:text-white hover:bg-slate-100 dark:hover:bg-[#192033] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
               title="Previous Page"
             >
@@ -245,7 +267,7 @@ export default function DataTable({
                   return (
                     p === 1 ||
                     p === totalPages ||
-                    (p >= currentPage - 1 && p <= currentPage + 1)
+                    (p >= activePage - 1 && p <= activePage + 1)
                   );
                 })
                 .map((pageNum, index, arr) => {
@@ -258,7 +280,7 @@ export default function DataTable({
                       <button
                         onClick={() => goToPage(pageNum)}
                         className={`min-w-[28px] h-7 px-2 rounded-md text-xs font-semibold transition-all cursor-pointer ${
-                          currentPage === pageNum
+                          activePage === pageNum
                             ? 'bg-[#1E40AF] dark:bg-blue-600 dark:shadow-[0_0_12px_rgba(37,99,235,0.35)] text-white shadow-2xs'
                             : 'bg-white dark:bg-[#121622] border border-slate-200 dark:border-[#263047] text-slate-700 dark:text-white hover:bg-slate-100 dark:hover:bg-[#192033]'
                         }`}
@@ -271,8 +293,8 @@ export default function DataTable({
             </div>
 
             <button
-              onClick={() => goToPage(currentPage + 1)}
-              disabled={currentPage === totalPages || totalPages === 0}
+              onClick={() => goToPage(activePage + 1)}
+              disabled={activePage === totalPages || totalPages === 0}
               className="p-1.5 rounded-md border border-slate-200 dark:border-[#263047] bg-white dark:bg-[#121622] text-slate-700 dark:text-white hover:bg-slate-100 dark:hover:bg-[#192033] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
               title="Next Page"
             >

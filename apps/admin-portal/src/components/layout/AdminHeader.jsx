@@ -83,7 +83,7 @@ export default function AdminHeader({ setIsSidebarOpen }) {
 
   useEffect(() => {
     const handleGlobalKey = (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && e.key?.toLowerCase() === 'k') {
         e.preventDefault();
         if (window.innerWidth < 640) {
           setIsMobileSearchOpen(true);

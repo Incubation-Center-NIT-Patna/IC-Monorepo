@@ -4,53 +4,52 @@
  * Powered by centralized Fastify API, PostgreSQL Prisma, and BetterAuth.
  */
 
+import { POSITION_PRESETS, getPositionRank } from '@repo/rbac';
+
 export const ROLES = {
   SUPER_ADMIN: 'super_admin',
   MEMBER: 'member',
   DEVELOPER: 'developer',
 };
 
-export const DESIGNATION_PRESETS = {
-  OPERATIONAL: ['Lead', 'Co-Lead', 'Member'],
-  GLOBAL: [
-    'President',
-    'Vice President',
-    'Secretary',
-    'Club Secretary',
-    'Joint Secretary',
-    'Treasurer',
-    'Coordinator',
-    'Co-Coordinator',
-    'Member',
-  ],
-  FACULTY: ['Professor-in-Charge', 'Faculty Advisor', 'Member'],
-};
+export { POSITION_PRESETS, getPositionRank };
 
-const LEAD_DESIGNATIONS = new Set([
-  'lead',
-  'president',
-  'secretary',
-  'club secretary',
-  'professor-in-charge',
-]);
-
-const CO_LEAD_DESIGNATIONS = new Set([
-  'co-lead',
-  'colead',
-  'vice president',
-  'joint secretary',
-  'treasurer',
-  'coordinator',
-  'co-coordinator',
-  'faculty advisor',
-]);
-
-export function getDesignationRank(position) {
-  const norm = (position || 'member').trim().toLowerCase();
-  if (LEAD_DESIGNATIONS.has(norm)) return 3;
-  if (CO_LEAD_DESIGNATIONS.has(norm)) return 2;
-  return 1;
+export function sectionBadge(type) {
+  if (type === 'GLOBAL') return { label: 'Executive', variant: 'purple' };
+  if (type === 'FACULTY') return { label: 'Faculty Team', variant: 'amber' };
+  return { label: 'Operational', variant: 'blue' };
 }
+
+export const IGNORED_RESOURCE_KEYS = new Set([
+  'cms_team',
+  'documents',
+  'team',
+  'teams',
+  'user',
+  'users',
+  'role',
+  'roles',
+  'settings',
+  'activity_log',
+  'cms',
+]);
+
+export const RESOURCE_LABELS = {
+  cms_gallery: 'Gallery',
+  cms_notices: 'Notices',
+  cms_incubations: 'Incubation',
+  cms_events: 'Events',
+  cms_talks: 'Entrepreneurship Talks',
+  cms_faqs: 'FAQs',
+  cms_queries: 'Inquiries',
+  induction: 'Induction',
+  induction_application: 'Induction',
+  induction_evaluation: 'Induction',
+  induction_interview: 'Induction',
+  induction_settings: 'Induction',
+  induction_account: 'Induction',
+  analytics: 'Activity Logs',
+};
 
 export const ROLE_LABELS = {
   [ROLES.SUPER_ADMIN]: 'Super Admin',

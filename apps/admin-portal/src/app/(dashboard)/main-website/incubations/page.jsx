@@ -1,15 +1,16 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
-import { ContentService } from '@/services/main-website/contentService';
-import { CategoryService } from '@/services/main-website/categoryService';
+import React, { useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { PERMISSIONS } from '@/constants/rbac';
 import ProtectedRoute from '@/components/auth/ProtectedRoute';
 import DataTable from '@/components/Common/DataTable';
 import ImageUploader from '@/components/Common/ImageUploader';
-import PageHeader from '@/components/common/PageHeader';
-import { Button, Input, Select, RichTextEditor, Badge, Card, ConfirmModal } from '@/components/ui';
+import PageHeader from '@/components/Common/PageHeader';
+import Toast from '@/components/Common/Toast';
+import Modal from '@/components/Common/Modal';
+import CmsFormModal from '@/components/Common/CmsFormModal';
+import { Button, Input, Select, RichTextEditor, SafeHtml, Badge, ConfirmModal } from '@/components/ui';
 import {
   Rocket,
   Plus,
@@ -18,21 +19,30 @@ import {
   Building2,
   IndianRupee,
   ExternalLink,
-  X,
 } from '@/components/icons';
+import { useCmsSection } from '@/hooks/useCmsSection';
 
 export default function IncubationsManagementPage() {
   const { isSuperAdmin } = useAuth();
-  const [incubations, setIncubations] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const {
+    items: incubations,
+    categories,
+    isLoading,
+    toast,
+    setToast,
+    deleteId,
+    setDeleteId,
+    saveItem,
+    confirmDelete,
+    addCategory,
+  } = useCmsSection('incubations', { hasCategories: true, label: 'Incubation' });
   const [newCatInput, setNewCatInput] = useState('');
   const [showAddCat, setShowAddCat] = useState(false);
   const [formError, setFormError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
-  const [deleteId, setDeleteId] = useState(null);
   const [selectedIncubation, setSelectedIncubation] = useState(null);
 
   const [formData, setFormData] = useState({
@@ -46,35 +56,13 @@ export default function IncubationsManagementPage() {
     description: '',
   });
 
-  const loadData = useCallback(async () => {
-    try {
-      setIsLoading(true);
-      const [items, cats] = await Promise.all([
-        ContentService.getItems('incubations'),
-        CategoryService.getCategories('incubations'),
-      ]);
-      setIncubations(items || []);
-      setCategories(cats || []);
-    } catch (err) {
-      console.error('Failed to load incubations:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
-
   const handleAddCategory = async () => {
-    if (!newCatInput.trim()) return;
-    const updated = await CategoryService.addCategory('incubations', newCatInput);
-    if (updated) {
-      setCategories(updated);
-      setFormData((prev) => ({ ...prev, sector: newCatInput.trim() }));
+    const val = await addCategory(newCatInput);
+    if (val) {
+      setFormData((prev) => ({ ...prev, sector: val }));
+      setNewCatInput('');
+      setShowAddCat(false);
     }
-    setNewCatInput('');
-    setShowAddCat(false);
   };
 
   const handleOpenAdd = () => {
@@ -113,6 +101,7 @@ export default function IncubationsManagementPage() {
     e.preventDefault();
     if (!formData.name.trim()) return;
     setFormError('');
+    setIsSubmitting(true);
 
     const rawWebsite = (formData.website || '').trim();
     const normalizedWebsite = !rawWebsite
@@ -127,28 +116,19 @@ export default function IncubationsManagementPage() {
     };
 
     try {
-      if (editingItem) {
-        await ContentService.updateItem('incubations', editingItem.id, payload);
-      } else {
-        await ContentService.addItem('incubations', payload);
-      }
-      await loadData();
+      await saveItem(editingItem?.id, payload);
       setIsModalOpen(false);
     } catch (err) {
-      setFormError(err?.response?.data?.error || err?.message || 'Failed to save incubation.');
+      setFormError(err?.message || 'Failed to save incubation.');
+    } finally {
+      setIsSubmitting(false);
     }
-  };
-
-  const handleConfirmDelete = async () => {
-    if (!deleteId) return;
-    await ContentService.deleteItem('incubations', deleteId);
-    await loadData();
-    setDeleteId(null);
   };
 
   return (
     <ProtectedRoute requiredPermission={PERMISSIONS.MANAGE_INCUBATIONS}>
       <div className="space-y-5 animate-in fade-in duration-200">
+        <Toast toast={toast} onClose={() => setToast(null)} />
         {/* Page Header */}
         <PageHeader
           icon={Rocket}
@@ -269,99 +249,84 @@ export default function IncubationsManagementPage() {
         />
 
         {/* Incubation Detail Modal */}
-        {selectedIncubation && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 dark:bg-black/75 backdrop-blur-xs animate-in fade-in">
-            <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto my-auto rounded-lg bg-white dark:bg-[#0B0D13] border border-slate-200 dark:border-[#1B202C] p-6 shadow-xl space-y-4 animate-in zoom-in-95 font-sans">
-              <div className="flex items-start justify-between pb-3 border-b border-slate-200 dark:border-[#1B202C]">
-                <div className="flex items-center gap-2">
-                  <span className="w-8 h-8 rounded-lg bg-purple-100 dark:bg-purple-500/18 text-purple-800 dark:text-purple-300 border border-transparent dark:border-purple-500/35 flex items-center justify-center font-bold">
-                    <Rocket className="w-4 h-4" />
+        <Modal
+          isOpen={!!selectedIncubation}
+          onClose={() => setSelectedIncubation(null)}
+          title="Incubation Details"
+          maxWidth="max-w-lg"
+        >
+          {selectedIncubation && (
+            <div className="space-y-4">
+              <div className="flex items-center gap-4 bg-slate-50 dark:bg-[#07090E] p-4 rounded-lg border border-slate-200 dark:border-[#1B202C]">
+                {selectedIncubation.image ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={selectedIncubation.image}
+                    alt={selectedIncubation.name}
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = 'https://images.unsplash.com/photo-1518770660439-4636190af475?w=200&auto=format&fit=crop&q=80';
+                    }}
+                    className="w-16 h-16 rounded-lg object-cover border border-slate-200 dark:border-slate-800 shrink-0 shadow-xs bg-white dark:bg-slate-900"
+                  />
+                ) : (
+                  <span className="w-16 h-16 rounded-lg bg-purple-100 dark:bg-purple-500/15 text-purple-800 dark:text-purple-300 flex items-center justify-center font-bold text-2xl border border-purple-200 dark:border-purple-500/30 shrink-0">
+                    {selectedIncubation.name[0]}
                   </span>
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900 dark:text-white">Incubation Details</h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-300">Startup Profile</p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setSelectedIncubation(null)}
-                  className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-white rounded-md hover:bg-slate-100 dark:hover:bg-[#121622] cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <div className="space-y-4">
-                <div className="flex items-center gap-4 bg-slate-50 dark:bg-[#07090E] p-4 rounded-lg border border-slate-200 dark:border-[#1B202C]">
-                  {selectedIncubation.image ? (
-                    /* eslint-disable-next-line @next/next/no-img-element */
-                    <img
-                      src={selectedIncubation.image}
-                      alt={selectedIncubation.name}
-                      onError={(e) => {
-                        e.currentTarget.onerror = null;
-                        e.currentTarget.src = 'https://images.unsplash.com/photo-1518770660439-4636190af475?w=200&auto=format&fit=crop&q=80';
-                      }}
-                      className="w-16 h-16 rounded-lg object-cover border border-slate-200 dark:border-slate-800 shrink-0 shadow-xs bg-white dark:bg-slate-900"
-                    />
-                  ) : (
-                    <span className="w-16 h-16 rounded-lg bg-purple-100 dark:bg-purple-500/15 text-purple-800 dark:text-purple-300 flex items-center justify-center font-bold text-2xl border border-purple-200 dark:border-purple-500/30 shrink-0">
-                      {selectedIncubation.name[0]}
-                    </span>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-lg font-bold text-slate-900 dark:text-white leading-snug">{selectedIncubation.name}</h3>
-                      <Badge
-                        variant={selectedIncubation.status === 'Graduated' ? 'emerald' : selectedIncubation.status === 'Incubated' ? 'blue' : 'amber'}
-                        className="font-bold shrink-0"
-                      >
-                        {selectedIncubation.status}
-                      </Badge>
-                    </div>
-                    <p className="text-xs font-semibold text-slate-700 dark:text-slate-300 mt-0.5">
-                      Founder: {selectedIncubation.founder || 'Student Cohort'}
-                    </p>
-                    <div className="mt-1.5 flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 font-medium">
-                      <Building2 className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
-                      <span>{selectedIncubation.sector}</span>
-                    </div>
-                  </div>
-                </div>
-
-                {selectedIncubation.funding && (
-                  <div className="bg-blue-50/70 dark:bg-blue-500/15 p-3 rounded-lg border border-blue-200 dark:border-blue-500/30 text-xs flex items-center justify-between">
-                    <span className="text-slate-600 dark:text-slate-300 font-medium">Grant & Investment Support:</span>
-                    <span className="font-bold text-[#1E40AF] dark:text-blue-300 flex items-center gap-1">
-                      <IndianRupee className="w-4 h-4" />
-                      {selectedIncubation.funding}
-                    </span>
-                  </div>
                 )}
-
-                {selectedIncubation.description && (
-                  <div className="space-y-1 bg-slate-50 dark:bg-slate-900/70 p-3.5 rounded-lg border border-slate-200 dark:border-slate-800">
-                    <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase">Value Proposition & Description</span>
-                    <div
-                      dangerouslySetInnerHTML={{ __html: selectedIncubation.description }}
-                      className="text-xs text-slate-800 dark:text-slate-200 leading-relaxed prose prose-xs dark:prose-invert max-w-none"
-                    />
-                  </div>
-                )}
-
-                {selectedIncubation.website && (
-                  <div>
-                    <a
-                      href={selectedIncubation.website}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 text-xs text-[#1E40AF] dark:text-blue-300 hover:underline font-bold bg-blue-50 dark:bg-blue-500/15 px-3 py-1.5 rounded-md border border-blue-200 dark:border-blue-500/30"
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-lg font-bold text-slate-900 dark:text-white leading-snug">{selectedIncubation.name}</h3>
+                    <Badge
+                      variant={selectedIncubation.status === 'Graduated' ? 'emerald' : selectedIncubation.status === 'Incubated' ? 'blue' : 'amber'}
+                      className="font-bold shrink-0"
                     >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>Visit Company Official Website</span>
-                    </a>
+                      {selectedIncubation.status}
+                    </Badge>
                   </div>
-                )}
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-300 mt-0.5">
+                    Founder: {selectedIncubation.founder || 'Student Cohort'}
+                  </p>
+                  <div className="mt-1.5 flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 font-medium">
+                    <Building2 className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
+                    <span>{selectedIncubation.sector}</span>
+                  </div>
+                </div>
               </div>
+
+              {selectedIncubation.funding && (
+                <div className="bg-blue-50/70 dark:bg-blue-500/15 p-3 rounded-lg border border-blue-200 dark:border-blue-500/30 text-xs flex items-center justify-between">
+                  <span className="text-slate-600 dark:text-slate-300 font-medium">Grant & Investment Support:</span>
+                  <span className="font-bold text-[#1E40AF] dark:text-blue-300 flex items-center gap-1">
+                    <IndianRupee className="w-4 h-4" />
+                    {selectedIncubation.funding}
+                  </span>
+                </div>
+              )}
+
+              {selectedIncubation.description && (
+                <div className="space-y-1 bg-slate-50 dark:bg-slate-900/70 p-3.5 rounded-lg border border-slate-200 dark:border-slate-800">
+                  <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase">Value Proposition & Description</span>
+                  <SafeHtml
+                    html={selectedIncubation.description}
+                    className="text-xs text-slate-800 dark:text-slate-200 leading-relaxed prose prose-xs dark:prose-invert max-w-none"
+                  />
+                </div>
+              )}
+
+              {selectedIncubation.website && (
+                <div>
+                  <a
+                    href={selectedIncubation.website}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs text-[#1E40AF] dark:text-blue-300 hover:underline font-bold bg-blue-50 dark:bg-blue-500/15 px-3 py-1.5 rounded-md border border-blue-200 dark:border-blue-500/30"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Visit Company Official Website</span>
+                  </a>
+                </div>
+              )}
 
               <div className="pt-3 border-t border-slate-200 dark:border-[#1B202C] flex items-center justify-between">
                 <Button
@@ -380,107 +345,90 @@ export default function IncubationsManagementPage() {
                 </Button>
               </div>
             </div>
-          </div>
-        )}
+          )}
+        </Modal>
 
         {/* Delete Confirmation Modal */}
         <ConfirmModal
           isOpen={!!deleteId}
           onClose={() => setDeleteId(null)}
-          onConfirm={handleConfirmDelete}
+          onConfirm={confirmDelete}
           title="Delete Incubation Venture"
           message="Are you sure you want to delete this incubation entry? This action cannot be undone."
         />
 
         {/* Add/Edit Modal */}
-        {isModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 dark:bg-black/75 backdrop-blur-xs animate-in fade-in">
-            <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto my-auto rounded-lg bg-white dark:bg-[#0B0D13] border border-slate-200 dark:border-[#1B202C] p-5 shadow-xl space-y-4 animate-in zoom-in-95 font-sans">
-              <Card.Header>
-                <Card.Title>{editingItem ? 'Edit Incubation' : 'Create New Incubation'}</Card.Title>
-                <button onClick={() => setIsModalOpen(false)} className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-white rounded-md hover:bg-slate-100 dark:hover:bg-[#121622] cursor-pointer">
-                  <X className="w-4 h-4" />
-                </button>
-              </Card.Header>
-
-              <form onSubmit={handleSave} className="space-y-3">
-                {formError && (
-                  <div className="p-2.5 rounded-md bg-rose-50 dark:bg-red-500/15 border border-rose-200 dark:border-red-500/35 text-rose-700 dark:text-red-300 text-xs font-medium">
-                    {formError}
-                  </div>
-                )}
-                <div className="grid grid-cols-2 gap-3">
-                  <Input label="Startup Name" required value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} placeholder="e.g. Shekhar Telesystems" />
-                  <Input label="Founder(s)" value={formData.founder} onChange={(e) => setFormData({ ...formData, founder: e.target.value })} placeholder="e.g. Alok Shekhar" />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-slate-700 dark:text-slate-300 font-semibold text-xs">Sector / Domain</label>
-                      {isSuperAdmin && (
-                        <button type="button" onClick={() => setShowAddCat((p) => !p)} className="text-[10px] text-[#1E40AF] dark:text-blue-400 hover:underline font-semibold">
-                          + Add Sector
-                        </button>
-                      )}
-                    </div>
-                    {showAddCat ? (
-                      <div className="flex items-center gap-1">
-                        <Input value={newCatInput} onChange={(e) => setNewCatInput(e.target.value)} placeholder="New..." />
-                        <Button size="xs" onClick={handleAddCategory}>Save</Button>
-                      </div>
-                    ) : (
-                      <Select value={formData.sector} onChange={(e) => setFormData({ ...formData, sector: e.target.value })} options={categories} />
-                    )}
-                  </div>
-
-                  <Select
-                    label="Status"
-                    value={formData.status}
-                    onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-                    options={['Incubated', 'Pre-Incubation', 'Graduated']}
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <Input label="Funding Status" value={formData.funding} onChange={(e) => setFormData({ ...formData, funding: e.target.value })} placeholder="e.g. Seed Grant (₹10 Lakhs)" />
-                  <Input label="Website URL" value={formData.website} onChange={(e) => setFormData({ ...formData, website: e.target.value })} placeholder="https://..." />
-                </div>
-
-                <ImageUploader
-                  label="Logo / Image"
-                  value={formData.image}
-                  onChange={(url) => setFormData({ ...formData, image: url })}
-                  placeholder="Upload logo or paste URL"
-                />
-
-                <RichTextEditor simple label="Description" rows={3} value={formData.description} onChange={(e) => setFormData({ ...formData, description: e.target.value })} placeholder="Write startup description..." />
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-[#1B202C]">
-                  {editingItem ? (
-                    <Button
-                      type="button"
-                      variant="danger"
-                      onClick={() => {
-                        const idToDelete = editingItem.id;
-                        setIsModalOpen(false);
-                        setDeleteId(idToDelete);
-                      }}
-                    >
-                      Remove
-                    </Button>
-                  ) : (
-                    <div />
-                  )}
-                  <div className="flex items-center gap-2">
-                    <Button variant="outline" onClick={() => setIsModalOpen(false)}>Cancel</Button>
-                    <Button type="submit" variant="primary">Save</Button>
-                  </div>
-                </div>
-              </form>
-            </div>
+        <CmsFormModal
+          isOpen={isModalOpen}
+          title={editingItem ? 'Edit Incubation' : 'Create New Incubation'}
+          onClose={() => setIsModalOpen(false)}
+          onSubmit={handleSave}
+          submitText="Save"
+          formError={formError}
+          isSubmitting={isSubmitting}
+          extraActions={
+            editingItem ? (
+              <Button
+                type="button"
+                variant="danger"
+                onClick={() => {
+                  const idToDelete = editingItem.id;
+                  setIsModalOpen(false);
+                  setDeleteId(idToDelete);
+                }}
+              >
+                Remove
+              </Button>
+            ) : null
+          }
+        >
+          <div className="grid grid-cols-2 gap-3">
+            <Input label="Startup Name" required value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} placeholder="e.g. Shekhar Telesystems" />
+            <Input label="Founder(s)" value={formData.founder} onChange={(e) => setFormData({ ...formData, founder: e.target.value })} placeholder="e.g. Alok Shekhar" />
           </div>
-        )}
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-slate-700 dark:text-slate-300 font-semibold text-xs">Sector / Domain</label>
+                {isSuperAdmin && (
+                  <button type="button" onClick={() => setShowAddCat((p) => !p)} className="text-[10px] text-[#1E40AF] dark:text-blue-400 hover:underline font-semibold">
+                    + Add Sector
+                  </button>
+                )}
+              </div>
+              {showAddCat ? (
+                <div className="flex items-center gap-1">
+                  <Input value={newCatInput} onChange={(e) => setNewCatInput(e.target.value)} placeholder="New..." />
+                  <Button size="xs" onClick={handleAddCategory}>Save</Button>
+                </div>
+              ) : (
+                <Select value={formData.sector} onChange={(e) => setFormData({ ...formData, sector: e.target.value })} options={categories} />
+              )}
+            </div>
+
+            <Select
+              label="Status"
+              value={formData.status}
+              onChange={(e) => setFormData({ ...formData, status: e.target.value })}
+              options={['Incubated', 'Pre-Incubation', 'Graduated']}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <Input label="Funding Status" value={formData.funding} onChange={(e) => setFormData({ ...formData, funding: e.target.value })} placeholder="e.g. Seed Grant (₹10 Lakhs)" />
+            <Input label="Website URL" value={formData.website} onChange={(e) => setFormData({ ...formData, website: e.target.value })} placeholder="https://..." />
+          </div>
+
+          <ImageUploader
+            label="Logo / Image"
+            value={formData.image}
+            onChange={(url) => setFormData({ ...formData, image: url })}
+            placeholder="Upload logo or paste URL"
+          />
+
+          <RichTextEditor simple label="Description" rows={3} value={formData.description} onChange={(e) => setFormData({ ...formData, description: e.target.value })} placeholder="Write startup description..." />
+        </CmsFormModal>
       </div>
     </ProtectedRoute>
   );

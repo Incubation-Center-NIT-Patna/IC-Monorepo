@@ -70,51 +70,20 @@ export async function rolesRoutes(app: FastifyInstance) {
   app.get(
     "/",
     {
-      preHandler: [requireAuth],
+      preHandler: [
+        requireAuth,
+        authorize({
+          any: [
+            RolePermissions.READ_ANY,
+            TeamPermissions.READ_ANY,
+            TeamPermissions.UPDATE_ANY,
+            UserPermissions.READ_ANY,
+          ],
+        }),
+      ],
     },
-    async (request, reply) => {
+    async (_request, reply) => {
       try {
-        const actor = (request as any).user;
-        const authz = (request as any).authorization;
-        const hasPerm =
-          authz?.isSuperAdmin ||
-          (authz?.permissions || []).some((p: any) =>
-            [
-              RolePermissions.READ_ANY,
-              TeamPermissions.READ_ANY,
-              TeamPermissions.UPDATE_ANY,
-              UserPermissions.READ_ANY,
-            ].includes(p.key),
-          );
-
-        if (!hasPerm) {
-          const memberships = await prisma.teamMember.findMany({
-            where: { userId: actor.id },
-            select: { position: true },
-          });
-          const isLeadOrCoLead = memberships.some((m) => {
-            const pos = (m.position || "").trim().toLowerCase();
-            return (
-              pos === "lead" ||
-              pos === "co-lead" ||
-              pos === "colead" ||
-              pos === "president" ||
-              pos === "vice president" ||
-              pos === "secretary" ||
-              pos === "club secretary" ||
-              pos === "joint secretary" ||
-              pos === "treasurer" ||
-              pos === "coordinator" ||
-              pos === "co-coordinator" ||
-              pos === "professor-in-charge" ||
-              pos === "faculty advisor"
-            );
-          });
-          if (!isLeadOrCoLead) {
-            return reply.status(403).send({ error: "Forbidden" });
-          }
-        }
-
         const roles = await roleService.listRoles();
         return reply.send({ roles });
       } catch (err: any) {
@@ -250,8 +219,17 @@ export async function rolesRoutes(app: FastifyInstance) {
           return reply.status(404).send({ error: "Role not found" });
         }
 
-        if (existing.name === "Super Admin" && data.name && data.name !== "Super Admin") {
-          return reply.status(400).send({ error: "Super Admin role name cannot be modified." });
+        if (existing.isSystem && data.name !== undefined && data.name.trim() !== existing.name) {
+          return reply.status(400).send({ error: "System role names cannot be modified." });
+        }
+
+        if (
+          existing.name === "Super Admin" &&
+          (data.permissionKeys !== undefined || data.permissions !== undefined)
+        ) {
+          return reply.status(400).send({
+            error: "Super Admin inherently possesses all permissions and cannot be modified.",
+          });
         }
 
         const role = await prisma.$transaction(async (tx: any) => {

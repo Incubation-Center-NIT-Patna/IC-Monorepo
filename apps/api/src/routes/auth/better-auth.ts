@@ -7,53 +7,7 @@ import { env } from "../../env";
 const handler = toNodeHandler(auth);
 
 export async function betterAuthRoutes(app: FastifyInstance) {
-  // Support direct browser GET navigation to /sign-in/social
-  app.get("/sign-in/social", async (request, reply) => {
-    const query = (request.query || {}) as {
-      provider?: string;
-      callbackURL?: string;
-    };
-    const provider = query.provider || "google";
-    const callbackURL = query.callbackURL;
-    if (!callbackURL) {
-      return reply.status(400).send({ error: "callbackURL query parameter is required" });
-    }
-
-    const webHeaders = new Headers();
-    for (const [key, value] of Object.entries(request.headers)) {
-      if (typeof value === "string") webHeaders.append(key, value);
-      else if (Array.isArray(value)) value.forEach((v) => webHeaders.append(key, v));
-    }
-
-    try {
-      const res = await auth.api.signInSocial({
-        body: {
-          provider: provider as any,
-          callbackURL,
-        },
-        headers: webHeaders,
-      });
-
-      if (res && (res as any).url) {
-        return reply.redirect((res as any).url);
-      }
-    } catch (err) {
-      request.log.error(err, "Failed to get social sign-in URL from BetterAuth");
-    }
-
-    // Direct Google OAuth URL redirect fallback
-    const clientId = env.GOOGLE_CLIENT_ID;
-    const redirectUri = env.GOOGLE_URL;
-    const googleAuthUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(
-      clientId,
-    )}&redirect_uri=${encodeURIComponent(
-      redirectUri,
-    )}&response_type=code&scope=openid%20profile%20email&prompt=select_account&state=${encodeURIComponent(
-      callbackURL,
-    )}`;
-
-    return reply.redirect(googleAuthUrl);
-  });
+  const adminPortalOrigin = env.ADMIN_PORTAL_URL.replace(/\/+$/, "");
 
   // Prevent Fastify from consuming the request body for standard BetterAuth endpoints -
   // BetterAuth needs to read the raw Node stream itself.
@@ -97,8 +51,6 @@ export async function betterAuthRoutes(app: FastifyInstance) {
           const loc = headersArg?.location || headersArg?.Location || raw.getHeader("location");
           if (typeof loc === "string" && loc.includes("error=")) {
             const lowerLoc = loc.toLowerCase();
-            const frontendOrigin =
-              env.CORS_ORIGIN?.[0]?.replace(/\/+$/, "") || "http://localhost:3000";
             let mappedError = "sign_in_failed";
             if (
               lowerLoc.includes("unable_to_create_user") ||
@@ -113,7 +65,7 @@ export async function betterAuthRoutes(app: FastifyInstance) {
             ) {
               mappedError = "forbidden";
             }
-            const nextLoc = `${frontendOrigin}/login?error=${mappedError}`;
+            const nextLoc = `${adminPortalOrigin}/login?error=${mappedError}`;
             if (headersArg) {
               if ("location" in headersArg) headersArg.location = nextLoc;
               if ("Location" in headersArg) headersArg.Location = nextLoc;
@@ -159,9 +111,7 @@ export async function betterAuthRoutes(app: FastifyInstance) {
             errorCode = "forbidden";
           }
 
-          const frontendOrigin =
-            env.CORS_ORIGIN?.[0]?.replace(/\/+$/, "") || "http://localhost:3000";
-          const loginUrl = `${frontendOrigin}/login?error=${encodeURIComponent(errorCode)}`;
+          const loginUrl = `${adminPortalOrigin}/login?error=${encodeURIComponent(errorCode)}`;
 
           raw.removeHeader("content-type");
           raw.removeHeader("content-length");
@@ -178,10 +128,8 @@ export async function betterAuthRoutes(app: FastifyInstance) {
       console.error("BetterAuth error:");
       console.error(err);
       if (isOAuthCallback && !reply.raw.headersSent) {
-        const frontendOrigin =
-          env.CORS_ORIGIN?.[0]?.replace(/\/+$/, "") || "http://localhost:3000";
         reply.raw.writeHead(302, {
-          Location: `${frontendOrigin}/login?error=sign_in_failed`,
+          Location: `${adminPortalOrigin}/login?error=sign_in_failed`,
         });
         reply.raw.end();
         return;

@@ -18,4 +18,11 @@ function getRequiredApiUrl(): string {
   return apiUrl.replace(/\/+$/, "");
 }
 
-export const authClient = createClient(`${getRequiredApiUrl()}/auth`);
+let cachedAuthClient: ReturnType<typeof createClient> | null = null;
+
+export function getAuthClient() {
+  if (!cachedAuthClient) {
+    cachedAuthClient = createClient(`${getRequiredApiUrl()}/auth`);
+  }
+  return cachedAuthClient;
+}

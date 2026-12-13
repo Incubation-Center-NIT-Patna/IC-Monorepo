@@ -25,12 +25,18 @@ export default function PhotoViewerModal({
   const dragStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
 
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
       setCurrentIndex(initialIndex);
       setZoom(1);
       setPan({ x: 0, y: 0 });
       setIsDragging(false);
-    }
+    });
+    return () => {
+      active = false;
+    };
   }, [isOpen, initialIndex]);
 
   useEffect(() => {

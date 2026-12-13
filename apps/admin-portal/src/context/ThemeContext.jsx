@@ -44,8 +44,15 @@ export function ThemeProvider({ children }) {
     } catch {
       // Ignore storage errors
     }
-    setThemeState(saved);
-    applyTheme(saved);
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      setThemeState(saved);
+      applyTheme(saved);
+    });
+    return () => {
+      active = false;
+    };
   }, [applyTheme]);
 
   useEffect(() => {

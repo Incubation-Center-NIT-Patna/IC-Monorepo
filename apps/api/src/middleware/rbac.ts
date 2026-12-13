@@ -1,7 +1,7 @@
 import type { FastifyRequest, FastifyReply } from "fastify";
 import type { PermissionDefinition } from "@repo/rbac";
-import { permissionService } from "../rbac";
-import { hasAnyTeamPermission, isSystemPrivileged } from "./team-rbac";
+import { getRequestAuthContext, permissionService } from "../rbac";
+import { hasAnyTeamPermission } from "./team-rbac";
 
 export interface AuthorizeOptions {
   all?: PermissionDefinition[];
@@ -43,7 +43,8 @@ export function authorize(options: AuthorizeOptions) {
       return reply.status(401).send({ error: "Unauthorized" });
     }
 
-    if (await isSystemPrivileged(user.id)) {
+    const authz = await getRequestAuthContext(request, user.id);
+    if (authz.isSuperAdmin) {
       return;
     }
 

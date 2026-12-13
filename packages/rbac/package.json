@@ -10,7 +10,8 @@
   },
   "scripts": {
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test src/positions.test.ts"
   },
   "devDependencies": {
     "@repo/eslint-config": "workspace:*",

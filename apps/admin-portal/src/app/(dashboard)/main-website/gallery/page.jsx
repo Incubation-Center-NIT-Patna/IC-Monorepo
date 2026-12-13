@@ -8,7 +8,8 @@ import { PERMISSIONS } from '@/constants/rbac';
 import ProtectedRoute from '@/components/auth/ProtectedRoute';
 import ImageUploader from '@/components/Common/ImageUploader';
 import PhotoViewerModal from '@/components/Common/PhotoViewerModal';
-import PageHeader from '@/components/common/PageHeader';
+import PageHeader from '@/components/Common/PageHeader';
+import Toast from '@/components/Common/Toast';
 import { Button, Input, Select, Badge, Card, ConfirmModal } from '@/components/ui';
 import {
   Image as ImageIcon,
@@ -33,6 +34,7 @@ export default function GalleryManagementPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(null);
   const [deleteId, setDeleteId] = useState(null);
+  const [toast, setToast] = useState(null);
   const [formData, setFormData] = useState({
     title: '',
     category: 'Events',
@@ -51,24 +53,36 @@ export default function GalleryManagementPage() {
       setCategories(cats || []);
     } catch (err) {
       console.error('Failed to load gallery items:', err);
+      setToast({ type: 'error', message: err?.message || 'Failed to load gallery items.' });
     } finally {
       setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   const handleAddCategory = async () => {
     if (!newCatInput.trim()) return;
-    const updated = await CategoryService.addCategory('gallery', newCatInput);
-    if (updated) {
-      setCategories(updated);
-      setFormData((prev) => ({ ...prev, category: newCatInput.trim() }));
+    try {
+      const updated = await CategoryService.addCategory('gallery', newCatInput);
+      if (updated) {
+        setCategories(updated);
+        setFormData((prev) => ({ ...prev, category: newCatInput.trim() }));
+      }
+      setNewCatInput('');
+      setShowAddCat(false);
+      setToast({ type: 'success', message: 'Category added.' });
+    } catch (err) {
+      setToast({ type: 'error', message: err?.message || 'Failed to add category.' });
     }
-    setNewCatInput('');
-    setShowAddCat(false);
   };
 
   const handleOpenAdd = () => {
@@ -85,16 +99,27 @@ export default function GalleryManagementPage() {
     e.preventDefault();
     if (!formData.title.trim() || !formData.url.trim()) return;
 
-    await ContentService.addItem('gallery', formData);
-    await loadData();
-    setIsModalOpen(false);
+    try {
+      await ContentService.addItem('gallery', formData);
+      await loadData();
+      setIsModalOpen(false);
+      setToast({ type: 'success', message: 'Gallery item added.' });
+    } catch (err) {
+      setToast({ type: 'error', message: err?.message || 'Failed to save gallery item.' });
+    }
   };
 
   const handleConfirmDelete = async () => {
     if (!deleteId) return;
-    await ContentService.deleteItem('gallery', deleteId);
-    await loadData();
-    setDeleteId(null);
+    try {
+      await ContentService.deleteItem('gallery', deleteId);
+      await loadData();
+      setToast({ type: 'success', message: 'Gallery item deleted.' });
+    } catch (err) {
+      setToast({ type: 'error', message: err?.message || 'Failed to delete gallery item.' });
+    } finally {
+      setDeleteId(null);
+    }
   };
 
   const filteredGallery = gallery.filter(
@@ -106,6 +131,7 @@ export default function GalleryManagementPage() {
   return (
     <ProtectedRoute requiredPermission={PERMISSIONS.MANAGE_GALLERY}>
       <div className="space-y-5 animate-in fade-in duration-200">
+        <Toast toast={toast} onClose={() => setToast(null)} />
         {/* Page Header */}
         <PageHeader
           icon={ImageIcon}

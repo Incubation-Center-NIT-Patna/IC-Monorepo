@@ -7,7 +7,8 @@ import ProtectedRoute from '@/components/auth/ProtectedRoute';
 import DataTable from '@/components/Common/DataTable';
 import Toast from '@/components/Common/Toast';
 import TableActionButton from '@/components/Common/TableActionButton';
-import PageHeader from '@/components/common/PageHeader';
+import PageHeader from '@/components/Common/PageHeader';
+import PendingMemberRequests from '@/components/Common/PendingMemberRequests';
 import { Button, Input, Badge, Card, ConfirmModal } from '@/components/ui';
 import apiClient from '@/lib/api';
 import TeamService from '@/services/admin/teamService';
@@ -26,12 +27,15 @@ import {
   Users2,
 } from '@/components/icons';
 
-const formatTeamName = (name) =>
-  name === 'Executive & Global Leadership' ? 'Executive' : name;
-
 export default function UserRoleManagementPage() {
   const { currentUser, canAddUser } = useAuth();
   const [users, setUsers] = useState([]);
+  const [totalUsers, setTotalUsers] = useState(0);
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(10);
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState('createdAt');
+  const [sortOrder, setSortOrder] = useState('desc');
   const [availableTeams, setAvailableTeams] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -61,12 +65,21 @@ export default function UserRoleManagementPage() {
     try {
       setIsLoading(true);
       const [usersRes, teamsRes, requestsList] = await Promise.all([
-        apiClient.get('/users?limit=100'),
+        apiClient.get('/users', {
+          params: {
+            page,
+            limit,
+            ...(search.trim() ? { search: search.trim() } : {}),
+            sortBy,
+            sortOrder,
+          },
+        }),
         TeamService.getTeams().catch(() => []),
         TeamService.getMemberRequests({ status: 'PENDING' }).catch(() => []),
       ]);
 
       setUsers(usersRes?.users || []);
+      setTotalUsers(usersRes?.pagination?.total ?? (usersRes?.users?.length || 0));
       setAvailableTeams(teamsRes || []);
       setMemberRequests(requestsList || []);
     } catch (err) {
@@ -78,7 +91,7 @@ export default function UserRoleManagementPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [page, limit, search, sortBy, sortOrder]);
 
   const handleApproveMemberRequest = async (requestId) => {
     setProcessingRequestId(requestId);
@@ -89,7 +102,7 @@ export default function UserRoleManagementPage() {
     } catch (err) {
       setToast({
         type: 'error',
-        message: err?.response?.data?.error || err?.message || 'Failed to approve request.',
+        message: err?.message || 'Failed to approve request.',
       });
     } finally {
       setProcessingRequestId(null);
@@ -105,7 +118,7 @@ export default function UserRoleManagementPage() {
     } catch (err) {
       setToast({
         type: 'error',
-        message: err?.response?.data?.error || err?.message || 'Failed to reject request.',
+        message: err?.message || 'Failed to reject request.',
       });
     } finally {
       setProcessingRequestId(null);
@@ -113,7 +126,13 @@ export default function UserRoleManagementPage() {
   };
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   const handleOpenAdd = () => {
@@ -173,7 +192,7 @@ export default function UserRoleManagementPage() {
       setIsModalOpen(false);
       await loadData();
     } catch (err) {
-      const msg = err.response?.data?.error || err.message || 'Operation failed';
+      const msg = err?.message || 'Operation failed';
       setModalError(typeof msg === 'string' ? msg : JSON.stringify(msg));
     } finally {
       setModalLoading(false);
@@ -197,7 +216,7 @@ export default function UserRoleManagementPage() {
     } catch (err) {
       setToast({
         type: 'error',
-        message: err.response?.data?.error || 'Failed to update suspension status',
+        message: err?.message || 'Failed to update suspension status',
       });
     }
   };
@@ -215,7 +234,7 @@ export default function UserRoleManagementPage() {
     } catch (err) {
       setToast({
         type: 'error',
-        message: err.response?.data?.error || 'Failed to delete user',
+        message: err?.message || 'Failed to delete user',
       });
     }
   };
@@ -268,7 +287,7 @@ export default function UserRoleManagementPage() {
         }
         return (
           <Badge variant="blue" size="xs">
-            {formatTeamName(team.name)}
+            {team.name}
           </Badge>
         );
       },
@@ -342,96 +361,13 @@ export default function UserRoleManagementPage() {
           onAction={canAddUser ? handleOpenAdd : undefined}
         />
 
-        {memberRequests.length > 0 && (
-          <Card
-            padding="p-0"
-            className="overflow-hidden border border-slate-200 dark:border-[#1B202C] rounded-lg"
-          >
-            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-[#1B202C] flex items-center justify-between bg-slate-50/80 dark:bg-[#07090E]">
-              <div className="flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-amber-500" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-white">
-                  Pending Team Member Requests ({memberRequests.length})
-                </h3>
-              </div>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                Approve or reject user add/delete requests from Team Leads &amp; Co-Leads
-              </span>
-            </div>
-            <div className="divide-y divide-slate-200 dark:divide-[#1B202C]">
-              {memberRequests.map((req) => {
-                const isDelete = req.type === 'DELETE_MEMBER' || req.type === 'REMOVE_MEMBER';
-                const isCreateNew = req.type === 'ADD_NEW' || req.type === 'CREATE_AND_ADD_MEMBER';
-                const targetLabel =
-                  req.targetUser?.name ||
-                  req.targetUser?.email ||
-                  req.payload?.name ||
-                  req.payload?.email ||
-                  'Member';
-                const targetEmail = req.targetUser?.email || req.payload?.email;
-                const positionLabel = req.payload?.position;
-                const busy = processingRequestId === req.id;
-
-                return (
-                  <div
-                    key={req.id}
-                    className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-[#0B0D13]"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant={isDelete ? 'red' : 'emerald'} size="xs">
-                          {isDelete
-                            ? 'Delete Member'
-                            : isCreateNew
-                              ? 'New User + Add'
-                              : 'Add Member'}
-                        </Badge>
-                        <span className="text-xs font-bold text-slate-900 dark:text-white">
-                          {targetLabel}
-                        </span>
-                        {targetEmail && targetEmail !== targetLabel && (
-                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                            ({targetEmail})
-                          </span>
-                        )}
-                        <Badge variant="blue" size="xs">
-                          {formatTeamName(req.team?.name || 'Team')}
-                        </Badge>
-                        {positionLabel && !isDelete && (
-                          <Badge variant="slate" size="xs">
-                            {positionLabel}
-                          </Badge>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Requested by {req.requestedBy?.name || req.requestedBy?.email || 'Team Lead'}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => handleApproveMemberRequest(req.id)}
-                      >
-                        {busy ? 'Processing...' : 'Approve'}
-                      </Button>
-                      <Button
-                        variant="danger"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => handleRejectMemberRequest(req.id)}
-                      >
-                        Reject
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </Card>
-        )}
+        <PendingMemberRequests
+          requests={memberRequests}
+          processingId={processingRequestId}
+          title="Pending Team Member Requests"
+          onApprove={handleApproveMemberRequest}
+          onReject={handleRejectMemberRequest}
+        />
 
         {/* User Data Table */}
         {isLoading ? (
@@ -444,11 +380,33 @@ export default function UserRoleManagementPage() {
             data={users}
             columns={columns}
             searchPlaceholder="Search by name or email..."
-            searchKeys={['name', 'email']}
             defaultPageSize={10}
             pageSizeOptions={[10, 25, 50]}
             onRowClick={(user) => setDetailUser(user)}
             emptyMessage="No registered users found."
+            serverSide={{
+              total: totalUsers,
+              page,
+              limit,
+              search,
+              sortBy,
+              sortOrder,
+              onPageChange: setPage,
+              onLimitChange: (nextLimit) => {
+                setLimit(nextLimit);
+                setPage(1);
+              },
+              onSearchChange: (nextSearch) => {
+                setSearch(nextSearch);
+                setPage(1);
+              },
+              onSortChange: ({ key, direction }) => {
+                const allowedSortKeys = new Set(['name', 'email', 'createdAt', 'banned']);
+                setSortBy(allowedSortKeys.has(key) ? key : 'createdAt');
+                setSortOrder(direction);
+                setPage(1);
+              },
+            }}
           />
         )}
 
@@ -627,7 +585,7 @@ export default function UserRoleManagementPage() {
                     </span>
                     {detailUser.team ? (
                       <div className="font-bold text-slate-900 dark:text-white text-sm">
-                        {formatTeamName(detailUser.team.name)}
+                        {detailUser.team.name}
                       </div>
                     ) : (
                       <p className="text-slate-400 dark:text-slate-500 italic">Not assigned to any team.</p>
@@ -799,7 +757,7 @@ export default function UserRoleManagementPage() {
                     <option value="">Select a team...</option>
                     {availableTeams.map((team) => (
                       <option key={team.id} value={team.id}>
-                        {formatTeamName(team.name)}
+                        {team.name}
                       </option>
                     ))}
                   </select>

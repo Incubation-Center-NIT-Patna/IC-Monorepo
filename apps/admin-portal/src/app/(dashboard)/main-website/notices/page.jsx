@@ -1,14 +1,16 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState } from 'react';
 import { ContentService } from '@/services/main-website/contentService';
-import { CategoryService } from '@/services/main-website/categoryService';
+import { getKolkataDateString } from '@/lib/date';
 import { useAuth } from '@/context/AuthContext';
 import { PERMISSIONS } from '@/constants/rbac';
 import ProtectedRoute from '@/components/auth/ProtectedRoute';
 import DataTable from '@/components/Common/DataTable';
-import PageHeader from '@/components/common/PageHeader';
-import { Button, Input, Select, Textarea, RichTextEditor, Badge, Card, ConfirmModal } from '@/components/ui';
+import PageHeader from '@/components/Common/PageHeader';
+import Toast from '@/components/Common/Toast';
+import CmsFormModal from '@/components/Common/CmsFormModal';
+import { Button, Input, Select, RichTextEditor, Badge, ConfirmModal } from '@/components/ui';
 import {
   Bell,
   Plus,
@@ -17,26 +19,31 @@ import {
   CheckCircle,
   Archive,
   Clock,
-  X,
-  Loader2,
 } from '@/components/icons';
+import { useCmsSection } from '@/hooks/useCmsSection';
 
 export default function NoticesManagementPage() {
   const { isSuperAdmin } = useAuth();
-  const [notices, setNotices] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const {
+    items: notices,
+    categories,
+    toast,
+    setToast,
+    deleteId,
+    setDeleteId,
+    loadData,
+    saveItem,
+    confirmDelete,
+    addCategory,
+  } = useCmsSection('notices', { hasCategories: true, label: 'Notice' });
   const [newCatInput, setNewCatInput] = useState('');
   const [showAddCat, setShowAddCat] = useState(false);
   const [formError, setFormError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
-  const [deleteId, setDeleteId] = useState(null);
-  const getTodayDate = () => {
-    const d = new Date();
-    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().split('T')[0];
-  };
+  const getTodayDate = () => getKolkataDateString();
 
   const [formData, setFormData] = useState({
     title: '',
@@ -48,35 +55,13 @@ export default function NoticesManagementPage() {
     active: true,
   });
 
-  const loadData = useCallback(async () => {
-    try {
-      setIsLoading(true);
-      const [items, cats] = await Promise.all([
-        ContentService.getItems('notices'),
-        CategoryService.getCategories('notices'),
-      ]);
-      setNotices(items || []);
-      setCategories(cats || []);
-    } catch (err) {
-      console.error('Failed to load notices data:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
-
   const handleAddCategory = async () => {
-    if (!newCatInput.trim()) return;
-    const updated = await CategoryService.addCategory('notices', newCatInput);
-    if (updated) {
-      setCategories(updated);
-      setFormData((prev) => ({ ...prev, tag: newCatInput.trim() }));
+    const val = await addCategory(newCatInput);
+    if (val) {
+      setFormData((prev) => ({ ...prev, tag: val }));
+      setNewCatInput('');
+      setShowAddCat(false);
     }
-    setNewCatInput('');
-    setShowAddCat(false);
   };
 
   const handleOpenAdd = () => {
@@ -115,6 +100,7 @@ export default function NoticesManagementPage() {
     e.preventDefault();
     if (!formData.title.trim()) return;
     setFormError('');
+    setIsSubmitting(true);
 
     const rawLink = (formData.link || '').trim();
     const normalizedLink = !rawLink
@@ -129,33 +115,32 @@ export default function NoticesManagementPage() {
     };
 
     try {
-      if (editingItem) {
-        await ContentService.updateItem('notices', editingItem.id, payload);
-      } else {
-        await ContentService.addItem('notices', payload);
-      }
-      await loadData();
+      await saveItem(editingItem?.id, payload);
       setIsModalOpen(false);
     } catch (err) {
-      setFormError(err?.response?.data?.error || err?.message || 'Failed to save notice.');
+      setFormError(err?.message || 'Failed to save notice.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const handleConfirmDelete = async () => {
-    if (!deleteId) return;
-    await ContentService.deleteItem('notices', deleteId);
-    await loadData();
-    setDeleteId(null);
-  };
-
   const toggleActive = async (item) => {
-    await ContentService.updateItem('notices', item.id, { active: !item.active });
-    await loadData();
+    try {
+      await ContentService.updateItem('notices', item.id, { active: !item.active });
+      await loadData();
+      setToast({
+        type: 'success',
+        message: `Notice ${item.active ? 'archived' : 'published'}.`,
+      });
+    } catch (err) {
+      setToast({ type: 'error', message: err?.message || 'Failed to update notice status.' });
+    }
   };
 
   return (
     <ProtectedRoute requiredPermission={PERMISSIONS.MANAGE_NOTICES}>
       <div className="space-y-5 animate-in fade-in duration-200">
+        <Toast toast={toast} onClose={() => setToast(null)} />
         {/* Page Header */}
         <PageHeader
           icon={Bell}
@@ -272,112 +257,95 @@ export default function NoticesManagementPage() {
         <ConfirmModal
           isOpen={!!deleteId}
           onClose={() => setDeleteId(null)}
-          onConfirm={handleConfirmDelete}
+          onConfirm={confirmDelete}
           title="Remove Notice"
           message="Are you sure you want to delete this notice announcement?"
         />
 
         {/* Add/Edit Modal */}
-        {isModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 dark:bg-black/75 backdrop-blur-xs animate-in fade-in">
-            <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto my-auto rounded-lg bg-white dark:bg-[#0B0D13] border border-slate-200 dark:border-[#1B202C] p-5 shadow-xl space-y-4 animate-in zoom-in-95 font-sans">
-              <Card.Header>
-                <Card.Title>{editingItem ? 'Edit Notice' : 'Create New Notice'}</Card.Title>
-                <button onClick={() => setIsModalOpen(false)} className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800">
-                  <X className="w-4 h-4" />
-                </button>
-              </Card.Header>
+        <CmsFormModal
+          isOpen={isModalOpen}
+          title={editingItem ? 'Edit Notice' : 'Create New Notice'}
+          onClose={() => setIsModalOpen(false)}
+          onSubmit={handleSave}
+          submitText="Save"
+          formError={formError}
+          isSubmitting={isSubmitting}
+          extraActions={
+            editingItem ? (
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant={formData.active ? 'outline' : 'emerald'}
+                  onClick={async () => {
+                    await toggleActive(editingItem);
+                    setIsModalOpen(false);
+                  }}
+                >
+                  {formData.active ? 'Archive' : 'Unarchive'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="danger"
+                  onClick={() => {
+                    const idToDelete = editingItem.id;
+                    setIsModalOpen(false);
+                    setDeleteId(idToDelete);
+                  }}
+                >
+                  Remove
+                </Button>
+              </div>
+            ) : null
+          }
+        >
+          <Input label="Notice Headline" required value={formData.title} onChange={(e) => setFormData({ ...formData, title: e.target.value })} placeholder="e.g. Call for Seed Cohort 2026 Applications Open" />
 
-              <form onSubmit={handleSave} className="space-y-3">
-                {formError && (
-                  <div className="p-2.5 rounded-md bg-rose-50 dark:bg-red-500/15 border border-rose-200 dark:border-red-500/35 text-rose-700 dark:text-red-300 text-xs font-medium">
-                    {formError}
-                  </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-slate-700 dark:text-slate-300 font-semibold text-xs">Category / Tag</label>
+                {isSuperAdmin && (
+                  <button type="button" onClick={() => setShowAddCat((p) => !p)} className="text-[10px] text-[#1E40AF] dark:text-blue-400 hover:underline font-semibold">
+                    + Add Category
+                  </button>
                 )}
-                <Input label="Notice Headline" required value={formData.title} onChange={(e) => setFormData({ ...formData, title: e.target.value })} placeholder="e.g. Call for Seed Cohort 2026 Applications Open" />
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-slate-700 dark:text-slate-300 font-semibold text-xs">Category / Tag</label>
-                      {isSuperAdmin && (
-                        <button type="button" onClick={() => setShowAddCat((p) => !p)} className="text-[10px] text-[#1E40AF] dark:text-blue-400 hover:underline font-semibold">
-                          + Add Category
-                        </button>
-                      )}
-                    </div>
-                    {showAddCat ? (
-                      <div className="flex items-center gap-1">
-                        <Input value={newCatInput} onChange={(e) => setNewCatInput(e.target.value)} placeholder="New..." />
-                        <Button size="xs" onClick={handleAddCategory}>Save</Button>
-                      </div>
-                    ) : (
-                      <Select value={formData.tag} onChange={(e) => setFormData({ ...formData, tag: e.target.value })} options={categories} />
-                    )}
-                  </div>
-
-                  <Select
-                    label="Priority"
-                    value={formData.priority}
-                    onChange={(e) => setFormData({ ...formData, priority: e.target.value })}
-                    options={[
-                      { label: 'High', value: 'High' },
-                      { label: 'Medium', value: 'Medium' },
-                      { label: 'Low', value: 'Low' },
-                    ]}
-                  />
+              </div>
+              {showAddCat ? (
+                <div className="flex items-center gap-1">
+                  <Input value={newCatInput} onChange={(e) => setNewCatInput(e.target.value)} placeholder="New..." />
+                  <Button size="xs" onClick={handleAddCategory}>Save</Button>
                 </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <Input
-                    label="Publication Date"
-                    type="date"
-                    required
-                    value={formData.date}
-                    onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-                  />
-                  <Input label="Action Link (Optional)" value={formData.link} onChange={(e) => setFormData({ ...formData, link: e.target.value })} placeholder="https://..." />
-                </div>
-
-                <RichTextEditor simple label="Description" rows={3} value={formData.description} onChange={(e) => setFormData({ ...formData, description: e.target.value })} placeholder="Write notice description..." />
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-[#1B202C]">
-                  {editingItem ? (
-                    <div className="flex items-center gap-2">
-                      <Button
-                        type="button"
-                        variant={formData.active ? 'outline' : 'emerald'}
-                        onClick={async () => {
-                          await toggleActive(editingItem);
-                          setIsModalOpen(false);
-                        }}
-                      >
-                        {formData.active ? 'Archive' : 'Unarchive'}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="danger"
-                        onClick={() => {
-                          const idToDelete = editingItem.id;
-                          setIsModalOpen(false);
-                          setDeleteId(idToDelete);
-                        }}
-                      >
-                        Remove
-                      </Button>
-                    </div>
-                  ) : (
-                    <div />
-                  )}
-                  <div className="flex items-center gap-2">
-                    <Button variant="outline" onClick={() => setIsModalOpen(false)}>Cancel</Button>
-                    <Button type="submit" variant="primary">Save</Button>
-                  </div>
-                </div>
-              </form>
+              ) : (
+                <Select value={formData.tag} onChange={(e) => setFormData({ ...formData, tag: e.target.value })} options={categories} />
+              )}
             </div>
+
+            <Select
+              label="Priority"
+              value={formData.priority}
+              onChange={(e) => setFormData({ ...formData, priority: e.target.value })}
+              options={[
+                { label: 'High', value: 'High' },
+                { label: 'Medium', value: 'Medium' },
+                { label: 'Low', value: 'Low' },
+              ]}
+            />
           </div>
-        )}
+
+          <div className="grid grid-cols-2 gap-3">
+            <Input
+              label="Publication Date"
+              type="date"
+              required
+              value={formData.date}
+              onChange={(e) => setFormData({ ...formData, date: e.target.value })}
+            />
+            <Input label="Action Link (Optional)" value={formData.link} onChange={(e) => setFormData({ ...formData, link: e.target.value })} placeholder="https://..." />
+          </div>
+
+          <RichTextEditor simple label="Description" rows={3} value={formData.description} onChange={(e) => setFormData({ ...formData, description: e.target.value })} placeholder="Write notice description..." />
+        </CmsFormModal>
       </div>
     </ProtectedRoute>
   );

@@ -11,19 +11,20 @@ import AddInterviewRoundModal from "./InterviewRounds/AddInterviewRoundModal";
 import Toast from "@/components/Common/Toast";
 import { ConfirmModal } from "@/components/ui";
 
-import PageHeader from "@/components/common/PageHeader";
+import PageHeader from "@/components/Common/PageHeader";
 import { Sliders, Save, RefreshCw } from "@/components/icons";
 
 // Constants, Utils, Services
 import { createEmptyRound } from "@/utils/settings.utils";
 import {
-  loadAllSettings as loadSettings,
   saveAllSettings as saveSettings,
   resetAllSettings as resetSettings,
   getTeamsAndRounds as fetchTeamsAndRounds,
   getPrivacySettings as fetchPrivacySettingsApi,
+  getScoringScale as fetchScoringScaleApi,
   getEvaluationParameters as fetchEvaluationParametersApi,
   createInterviewRound as createRoundApi,
+  updateInterviewRound as updateRoundApi,
   deleteInterviewRound as deleteRoundApi,
   saveRoundParameters as saveParametersApi,
 } from "@/services/incubation/incubationSettingsService";
@@ -32,6 +33,12 @@ export default function IncubationSettingsPanel() {
   const [rounds, setRounds] = useState([]);
   const [settings, setSettings] = useState([]);
   const [evaluationParameters, setEvaluationParameters] = useState([]);
+  const [scoringScale, setScoringScale] = useState({
+    minScore: 1,
+    maxScore: 5,
+    shortlistThreshold: 60,
+    selectionThreshold: 80,
+  });
   const [teams, setTeams] = useState([]);
   const [selectedTeamId, setSelectedTeamId] = useState("");
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
@@ -47,18 +54,29 @@ export default function IncubationSettingsPanel() {
   const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [fetchedTeams, fetchedPrivacy, fetchedParams] = await Promise.all([
+      const [fetchedTeams, fetchedPrivacy, fetchedParams, fetchedScale] = await Promise.all([
         fetchTeamsAndRounds(),
         fetchPrivacySettingsApi(),
         fetchEvaluationParametersApi(),
+        fetchScoringScaleApi(),
       ]);
 
       if (fetchedPrivacy && Array.isArray(fetchedPrivacy) && fetchedPrivacy.length > 0) {
         setSettings(fetchedPrivacy);
       }
 
+      if (fetchedScale && typeof fetchedScale === "object") {
+        setScoringScale((prev) => ({ ...prev, ...fetchedScale }));
+      }
+
       if (fetchedParams && Array.isArray(fetchedParams) && fetchedParams.length > 0) {
-        setEvaluationParameters(fetchedParams);
+        setEvaluationParameters(
+          fetchedParams.map((p) => ({
+            id: p.id,
+            name: String(p.name ?? p.parameterName ?? p.title ?? "").trim(),
+            weight: Number(p.weight ?? p.weighttage ?? 10),
+          }))
+        );
       }
 
       if (fetchedTeams && fetchedTeams.length > 0) {
@@ -94,16 +112,23 @@ export default function IncubationSettingsPanel() {
   }, []);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   const handleAddRound = () => {
     const round = createEmptyRound();
-    setAddRound(round);
+    setAddRound({ ...round, teamId: selectedTeamId || teams[0]?.id || "" });
     setIsModalOpen(true);
   };
 
   const handleDeleteRound = async (roundId) => {
+    const previousRounds = rounds;
     setRounds((prev) =>
       prev.map((round) =>
         round.id === roundId ? { ...round, active: false } : round
@@ -113,18 +138,27 @@ export default function IncubationSettingsPanel() {
     try {
       await deleteRoundApi(roundId);
       showToast("Interview Round deactivated on server.", "info");
-    } catch {
-      showToast("Interview Round deactivated locally.", "info");
+    } catch (err) {
+      setRounds(previousRounds);
+      showToast(err?.message || "Failed to deactivate interview round.", "error");
     }
   };
 
-  const handleReactivate = (roundId) => {
+  const handleReactivate = async (roundId) => {
+    const previousRounds = rounds;
     setRounds((prev) =>
       prev.map((round) =>
         round.id === roundId ? { ...round, active: true } : round
       )
     );
-    showToast("Interview Round reactivated.", "info");
+
+    try {
+      await updateRoundApi(roundId, { active: true });
+      showToast("Interview Round reactivated on server.", "info");
+    } catch (err) {
+      setRounds(previousRounds);
+      showToast(err?.message || "Failed to reactivate interview round.", "error");
+    }
   };
 
   const handleRoundFormChange = (field, value) => {
@@ -154,33 +188,54 @@ export default function IncubationSettingsPanel() {
     if (!Number.isFinite(duration) || duration <= 0)
       return showToast("Please enter a valid duration.", "error");
 
-    const round = {
+    const teamId = addRound?.teamId || selectedTeamId;
+    if (!teamId) {
+      return showToast("Please select a team for this round.", "error");
+    }
+
+    const tempId = addRound.id;
+    const targetTeam = teams.find((t) => t.id === teamId);
+    const teamRoundsCount = rounds.filter((r) => r.teamId === teamId).length;
+    const optimisticRound = {
       ...addRound,
-      title: addRound.title.trim(),
-      duration: duration,
+      teamId,
+      title: targetTeam ? `${targetTeam.name} - ${addRound.title.trim()}` : addRound.title.trim(),
+      duration,
       interviewer: addRound.interviewer.trim(),
     };
 
-    setRounds((prev) => [...prev, round]);
+    setRounds((prev) => [...prev, optimisticRound]);
     setIsModalOpen(false);
     setAddRound(null);
 
-    // Call API if team exists
-    if (selectedTeamId) {
-      try {
-        await createRoundApi(selectedTeamId, {
-          roundName: round.title,
-          roundNumber: rounds.length + 1,
-          duration: round.duration,
-        });
-        showToast("New Interview Round persisted to server.", "success");
-        return;
-      } catch (err) {
-        console.warn("API round creation error, preserved locally:", err);
+    try {
+      const res = await createRoundApi(teamId, {
+        roundName: addRound.title.trim(),
+        roundNumber: teamRoundsCount + 1,
+        duration,
+      });
+      const created = res?.round;
+      if (created?.id) {
+        setRounds((prev) =>
+          prev.map((r) =>
+            r.id === tempId
+              ? {
+                  id: created.id,
+                  title: targetTeam ? `${targetTeam.name} - ${created.roundName}` : created.roundName,
+                  duration: created.duration || duration,
+                  interviewer: optimisticRound.interviewer,
+                  active: created.active ?? true,
+                  teamId: created.teamId || teamId,
+                }
+              : r
+          )
+        );
       }
+      showToast("New Interview Round persisted to server.", "success");
+    } catch (err) {
+      setRounds((prev) => prev.filter((r) => r.id !== tempId));
+      showToast(err?.message || "Failed to create interview round.", "error");
     }
-
-    showToast("New Interview Round added locally.", "success");
   };
 
   const handleTogglePrivacy = (settingId) => {
@@ -200,36 +255,45 @@ export default function IncubationSettingsPanel() {
   const handleSave = async () => {
     setIsLoading(true);
     try {
+      // Normalize to unified { id, name, weight } shape and keep server IDs
+      const validParameters = (evaluationParameters || [])
+        .map((p) => ({
+          ...(p.id ? { id: p.id } : {}),
+          name: String(p.name || "").trim(),
+          weight: Math.min(100, Math.max(1, Math.round(Number(p.weight) || 10))),
+        }))
+        .filter((p) => p.name.length > 0);
+
+      if (validParameters.length > 0) {
+        const totalWeight = validParameters.reduce((sum, p) => sum + p.weight, 0);
+        if (totalWeight !== 100) {
+          showToast(
+            `Evaluation parameter weights must sum to 100% (currently ${totalWeight}%).`,
+            "error"
+          );
+          return;
+        }
+      }
+
       await saveSettings({
         rounds,
         privacySettings: settings,
-        evaluationParameters,
+        evaluationParameters: validParameters,
+        scoringScale,
       });
-
-      // Sync parameters to active rounds in database
-      const validParameters = (evaluationParameters || [])
-        .map((p) => ({
-          parameterName: String(p.parameterName || p.name || p.label || p.title || "").trim(),
-          weighttage: Math.min(100, Math.max(1, Math.round(Number(p.weighttage ?? p.weight) || 10))),
-        }))
-        .filter((p) => p.parameterName.length > 0);
 
       if (rounds && rounds.length > 0 && validParameters.length > 0) {
         await Promise.all(
           rounds
             .filter((round) => round.id && !round.id.startsWith("temp-"))
-            .map((round) =>
-              saveParametersApi(round.id, validParameters).catch((err) => {
-                console.warn("Could not sync round parameters:", err);
-              })
-            )
+            .map((round) => saveParametersApi(round.id, validParameters))
         );
       }
 
       showToast("Evaluation parameters & settings saved to database successfully.", "success");
     } catch (err) {
       console.error("Save settings error:", err);
-      showToast("Failed to save settings to database.", "error");
+      showToast(err?.message || "Failed to save settings to database.", "error");
     } finally {
       setIsLoading(false);
     }
@@ -241,12 +305,19 @@ export default function IncubationSettingsPanel() {
 
   const confirmReset = async () => {
     setIsResetConfirmOpen(false);
-    setRounds(DEFAULT_INTERVIEW_ROUNDS);
-    setSettings(DEFAULT_PRIVACY_SETTINGS);
-    setEvaluationParameters(DEFAULT_EVALUATION_PARAMETERS);
-    setAddRound(null);
-    await resetSettings();
-    showToast("Configuration reset to default.", "success");
+    setIsLoading(true);
+    try {
+      const defaults = await resetSettings();
+      setSettings(defaults.privacySettings);
+      setEvaluationParameters(defaults.evaluationParameters);
+      setScoringScale(defaults.scoringScale);
+      setAddRound(null);
+      showToast("Configuration reset to default.", "success");
+    } catch (err) {
+      showToast(err?.message || "Failed to reset configuration.", "error");
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -272,7 +343,7 @@ export default function IncubationSettingsPanel() {
               parameters={evaluationParameters}
               onParametersChange={setEvaluationParameters}
             />
-            <ScoringScale />
+            <ScoringScale scale={scoringScale} onChange={setScoringScale} />
           </div>
 
           {/* Right Column: Interview Rounds & Visibility / Privacy Settings */}
@@ -299,6 +370,7 @@ export default function IncubationSettingsPanel() {
         <AddInterviewRoundModal
           isOpen={isModalOpen}
           round={addRound}
+          teams={teams}
           onClose={handleCloseModal}
           onChange={handleRoundFormChange}
           onSubmit={handleSubmitRound}

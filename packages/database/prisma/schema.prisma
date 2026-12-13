@@ -63,8 +63,6 @@ model User {
   memberPermissions   TeamMemberPermission[]
   delegatedFrom       PermissionDelegation[] @relation("DelegatedFrom")
   delegatedTo         PermissionDelegation[] @relation("DelegatedTo")
-  assignedTeamTasks   TeamTask[]             @relation("TeamTaskAssignee")
-  createdTeamTasks    TeamTask[]             @relation("TeamTaskCreator")
   requestedMemberRequests TeamMemberRequest[] @relation("RequestedMemberRequests")
   reviewedMemberRequests  TeamMemberRequest[] @relation("ReviewedMemberRequests")
 
@@ -239,7 +237,6 @@ model Team {
   inductionAccounts    InductionAccount[]
   memberPermissions    TeamMemberPermission[]
   delegations          PermissionDelegation[]
-  tasks                TeamTask[]
   memberRequests       TeamMemberRequest[]
   @@index([type])
   @@index([order, name])
@@ -361,44 +358,6 @@ model PermissionDelegation {
   @@index([toUserId])
 }
 
-enum TeamTaskStatus {
-  TODO
-  IN_PROGRESS
-  REVIEW
-  COMPLETED
-  CANCELLED
-}
-
-enum TeamTaskPriority {
-  LOW
-  MEDIUM
-  HIGH
-  URGENT
-}
-
-model TeamTask {
-  id           String           @id @default(cuid())
-  teamId       String
-  title        String           @db.VarChar(200)
-  description  String?
-  status       TeamTaskStatus   @default(TODO)
-  priority     TeamTaskPriority @default(MEDIUM)
-  dueDate      DateTime?
-  assignedToId String?
-  createdById  String
-  completedAt  DateTime?
-  createdAt    DateTime         @default(now())
-  updatedAt    DateTime         @updatedAt
-
-  team       Team  @relation(fields: [teamId], references: [id], onDelete: Cascade)
-  assignedTo User? @relation("TeamTaskAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
-  createdBy  User  @relation("TeamTaskCreator", fields: [createdById], references: [id], onDelete: Cascade)
-
-  @@index([teamId])
-  @@index([assignedToId])
-  @@index([status])
-}
-
 enum ApplicationStatus {
   PENDING
   SHORTLISTED
@@ -444,6 +403,8 @@ model Application {
   createdAt       DateTime          @default(now())
   interviews      Interview[]
 
+  @@unique([candidateId, teamId])
+  @@unique([candidateId, priority])
   @@index([candidateId])
   @@index([studentId])
   @@index([teamId, currentStatus, createdAt])

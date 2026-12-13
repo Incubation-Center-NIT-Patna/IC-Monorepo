@@ -2,7 +2,8 @@ import { v2 as cloudinary } from "cloudinary";
 import { env } from "../env";
 
 const isConfigured = Boolean(
-  env.CLOUDINARY_URL || (env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET),
+  env.CLOUDINARY_URL ||
+    (env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET),
 );
 
 if (env.CLOUDINARY_URL) {
@@ -10,7 +11,7 @@ if (env.CLOUDINARY_URL) {
     cloudinary_url: env.CLOUDINARY_URL,
     secure: true,
   });
-} else if (env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET) {
+} else if (env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET) {
   cloudinary.config({
     cloud_name: env.CLOUDINARY_CLOUD_NAME,
     api_key: env.CLOUDINARY_API_KEY,
@@ -45,7 +46,7 @@ export const cloudinaryService = {
   ): Promise<CloudinaryUploadResult> {
     if (!isConfigured) {
       throw new Error(
-        "Cloudinary is not configured. Set CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET or CLOUDINARY_URL.",
+        "Cloudinary is not configured. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET or CLOUDINARY_URL.",
       );
     }
 

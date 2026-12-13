@@ -6,7 +6,7 @@ import { isAllowedGoogleEmail } from "@repo/auth/server";
 import { requireAuth } from "../../middleware/auth";
 import { requireAdmin } from "../../middleware/adminAuth";
 import { authorize } from "../../middleware/rbac";
-import { permissionService, roleService } from "../../rbac";
+import { getRequestAuthContext, permissionService, roleService } from "../../rbac";
 import { getEffectiveMemberPermissions, getPositionRank } from "../../middleware/team-rbac";
 
 const createUserSchema = z.object({
@@ -25,6 +25,7 @@ const updateUserSchema = z.object({
   roleIds: z.array(z.string()).optional(),
   teamId: z.string().nullable().optional(),
   teamIds: z.array(z.string()).optional(),
+  position: z.string().min(1).max(80).trim().optional(),
 });
 
 const banUserSchema = z.object({
@@ -48,13 +49,10 @@ const updateMeSchema = z.object({
   phoneNumber: z.string().max(30).optional().nullable(),
   avatar: safeUrlSchema.optional().nullable(),
   image: safeUrlSchema.optional().nullable(),
-  department: z.string().max(150).trim().optional().nullable(),
-  post: z.string().max(150).trim().optional().nullable(),
   bio: z.string().max(2000).trim().optional().nullable(),
   linkedin: safeUrlSchema.optional().nullable(),
   github: safeUrlSchema.optional().nullable(),
   instagram: safeUrlSchema.optional().nullable(),
-  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 const listUsersSchema = z.object({
@@ -63,6 +61,8 @@ const listUsersSchema = z.object({
   search: z.string().optional(),
   banned: z.enum(["true", "false"]).optional(),
   userType: z.enum(["all", "staff", "students"]).default("all"),
+  sortBy: z.enum(["name", "email", "createdAt", "banned"]).default("createdAt"),
+  sortOrder: z.enum(["asc", "desc"]).default("desc"),
 });
 
 export async function usersRoutes(app: FastifyInstance) {
@@ -88,7 +88,7 @@ export async function usersRoutes(app: FastifyInstance) {
         },
       }),
       roleService.getUserRoles(sessionUser.id),
-      permissionService.getAuthorizationContext(sessionUser.id),
+      getRequestAuthContext(request, sessionUser.id),
     ]);
 
     const user = freshUser || sessionUser;
@@ -102,11 +102,16 @@ export async function usersRoutes(app: FastifyInstance) {
       : roles[0]?.name || "Member";
 
     // Merge effective per-member team CRUD & delegated permissions into permissions list
-    const permKeys = new Set(authorization.permissions.map((p) => p.key));
+    const permKeys = new Set<string>(authorization.permissions.map((p: any) => p.key));
     const teamPermissionsMap: Record<string, any[]> = {};
-    for (const tm of teams) {
-      const effective = await getEffectiveMemberPermissions(user.id, tm.id);
-      teamPermissionsMap[tm.id] = effective;
+    const teamEffList = await Promise.all(
+      teams.map(async (tm) => ({
+        teamId: tm.id,
+        effective: await getEffectiveMemberPermissions(user.id, tm.id),
+      })),
+    );
+    for (const { teamId, effective } of teamEffList) {
+      teamPermissionsMap[teamId] = effective;
       for (const eff of effective) {
         if (eff.canView) permKeys.add(`${eff.resource}:read:any`);
         if (eff.canCreate) permKeys.add(`${eff.resource}:create:any`);
@@ -154,13 +159,10 @@ export async function usersRoutes(app: FastifyInstance) {
         ...(body.avatar !== undefined || body.image !== undefined
           ? { image: body.avatar || body.image || null }
           : {}),
-        ...(body.department !== undefined ? { department: body.department } : {}),
-        ...(body.post !== undefined ? { post: body.post } : {}),
         ...(body.bio !== undefined ? { bio: body.bio } : {}),
         ...(body.linkedin !== undefined ? { linkedin: body.linkedin } : {}),
         ...(body.github !== undefined ? { github: body.github } : {}),
         ...(body.instagram !== undefined ? { instagram: body.instagram } : {}),
-        ...(body.metadata !== undefined ? { metadata: body.metadata as any } : {}),
       },
     });
 
@@ -302,13 +304,6 @@ export async function usersRoutes(app: FastifyInstance) {
     },
     async (request, reply) => {
       const actor = (request as any).user;
-      const actorAuth = await permissionService.getAuthorizationContext(actor.id);
-
-      if (!actorAuth.isSuperAdmin) {
-        return reply.status(403).send({
-          error: "Forbidden: Only Super Admins can add or register users.",
-        });
-      }
 
       const body = createUserSchema.safeParse(request.body);
       if (!body.success) {
@@ -338,18 +333,6 @@ export async function usersRoutes(app: FastifyInstance) {
         return reply.status(409).send({
           error: "A user with this email address is already registered in the system.",
         });
-      }
-
-      // If assigning roles, prevent non-Super Admins from assigning the Super Admin role
-      if (roleIds && roleIds.length > 0 && !actorAuth.isSuperAdmin) {
-        const superAdminRole = await prisma.role.findUnique({
-          where: { name: "Super Admin" },
-        });
-        if (superAdminRole && roleIds.includes(superAdminRole.id)) {
-          return reply.status(403).send({
-            error: "Only Super Admins can assign the Super Admin role.",
-          });
-        }
       }
 
       const user = await prisma.user.create({
@@ -439,7 +422,7 @@ export async function usersRoutes(app: FastifyInstance) {
         return reply.status(400).send({ error: query.error.flatten() });
       }
 
-      const { page, limit, search, banned, userType } = query.data;
+      const { page, limit, search, banned, userType, sortBy, sortOrder } = query.data;
       const skip = (page - 1) * limit;
 
       const where: any = {};
@@ -464,7 +447,7 @@ export async function usersRoutes(app: FastifyInstance) {
           where,
           skip,
           take: limit,
-          orderBy: { createdAt: "desc" },
+          orderBy: { [sortBy]: sortOrder },
           select: {
             id: true,
             name: true,
@@ -635,22 +618,11 @@ export async function usersRoutes(app: FastifyInstance) {
       }
 
       const actor = (request as any).user;
-      const [actorRoles, authorization, targetRoles] = await Promise.all([
-        roleService.getUserRoles(actor.id),
-        permissionService.getAuthorizationContext(actor.id),
-        roleService.getUserRoles(id),
-      ]);
+      const targetRoles = await roleService.getUserRoles(id);
 
       const targetIsSuperAdmin = targetRoles.some(
         (r) => r.name.toLowerCase() === "super admin",
       );
-
-      // Protect Super Admin accounts from being modified (email, name, roles, teams) by non-Super Admins
-      if (targetIsSuperAdmin && !authorization.isSuperAdmin) {
-        return reply.status(403).send({
-          error: "Forbidden: Only Super Admins can modify a Super Admin account.",
-        });
-      }
 
       const user = await prisma.user.update({
         where: { id },
@@ -669,66 +641,69 @@ export async function usersRoutes(app: FastifyInstance) {
       });
 
       if (data.data.roleIds !== undefined) {
-        const canManageRoles =
-          authorization.isSuperAdmin ||
-          actorRoles.some((r) => r.name.toLowerCase() === "developer");
+        const superAdminRole = await prisma.role.findUnique({
+          where: { name: "Super Admin" },
+        });
 
-        if (canManageRoles) {
-          const superAdminRole = await prisma.role.findUnique({
-            where: { name: "Super Admin" },
+        // Protect the last active Super Admin from demotion
+        if (
+          targetIsSuperAdmin &&
+          superAdminRole &&
+          !data.data.roleIds.includes(superAdminRole.id)
+        ) {
+          const activeSuperAdminCount = await prisma.userRole.count({
+            where: {
+              roleId: superAdminRole.id,
+              userId: { not: id },
+              user: { banned: false },
+            },
           });
-
-          if (!authorization.isSuperAdmin && superAdminRole && data.data.roleIds.includes(superAdminRole.id)) {
-            return reply.status(403).send({
-              error: "Only Super Admins can assign the Super Admin role.",
+          if (activeSuperAdminCount === 0) {
+            return reply.status(400).send({
+              error:
+                "Protected role: Cannot remove or demote the only active Super Admin in the system.",
             });
           }
+        }
 
-          // Protect the last active Super Admin from demotion
-          if (
-            targetIsSuperAdmin &&
-            superAdminRole &&
-            !data.data.roleIds.includes(superAdminRole.id)
-          ) {
-            const activeSuperAdminCount = await prisma.userRole.count({
-              where: {
-                roleId: superAdminRole.id,
-                userId: { not: id },
-                user: { banned: false },
-              },
-            });
-            if (activeSuperAdminCount === 0) {
-              return reply.status(400).send({
-                error:
-                  "Protected role: Cannot remove or demote the only active Super Admin in the system.",
-              });
-            }
-          }
-
-          await prisma.userRole.deleteMany({ where: { userId: id } });
-          if (data.data.roleIds.length > 0) {
-            await prisma.userRole.createMany({
-              data: data.data.roleIds.map((roleId) => ({ userId: id, roleId })),
-            });
-          }
+        await prisma.userRole.deleteMany({ where: { userId: id } });
+        if (data.data.roleIds.length > 0) {
+          await prisma.userRole.createMany({
+            data: data.data.roleIds.map((roleId) => ({ userId: id, roleId })),
+          });
         }
       }
 
       if (data.data.teamId !== undefined || data.data.teamIds !== undefined) {
-        const canManageTeams =
-          authorization.isSuperAdmin ||
-          authorization.permissions.some((p) => p.key === "team:update:any" || p.key === "team:manage:any");
-        if (!canManageTeams) {
-          return reply.status(403).send({
-            error: "Forbidden: Missing team update permission to reassign user teams.",
-          });
-        }
-        await prisma.teamMember.deleteMany({ where: { userId: id } });
         const targetTeamId =
-          data.data.teamId !== undefined ? data.data.teamId : data.data.teamIds?.[0];
-        if (targetTeamId) {
-          await prisma.teamMember.create({
-            data: { teamId: targetTeamId, userId: id },
+          (data.data.teamId !== undefined ? data.data.teamId : data.data.teamIds?.[0]) ?? null;
+
+        const currentMembership = await prisma.teamMember.findFirst({
+          where: { userId: id },
+          select: { teamId: true, position: true, order: true },
+        });
+        const currentTeamId = currentMembership?.teamId ?? null;
+
+        if (targetTeamId !== currentTeamId) {
+          await prisma.teamMember.deleteMany({ where: { userId: id } });
+          if (targetTeamId) {
+            await prisma.teamMember.create({
+              data: {
+                teamId: targetTeamId,
+                userId: id,
+                position: data.data.position || currentMembership?.position || "Member",
+                order: currentMembership?.order ?? 0,
+              },
+            });
+          }
+        } else if (
+          targetTeamId &&
+          data.data.position &&
+          data.data.position !== currentMembership?.position
+        ) {
+          await prisma.teamMember.update({
+            where: { teamId_userId: { teamId: targetTeamId, userId: id } },
+            data: { position: data.data.position },
           });
         }
       }
@@ -778,22 +753,13 @@ export async function usersRoutes(app: FastifyInstance) {
         return reply.status(404).send({ error: "User not found" });
       }
 
-      const [actorAuth, targetRoles] = await Promise.all([
-        permissionService.getAuthorizationContext(actor.id),
-        roleService.getUserRoles(id),
-      ]);
+      const targetRoles = await roleService.getUserRoles(id);
 
       const targetIsSuperAdmin = targetRoles.some(
         (r) => r.name.toLowerCase() === "super admin",
       );
 
       if (targetIsSuperAdmin) {
-        if (!actorAuth.isSuperAdmin) {
-          return reply.status(403).send({
-            error: "Forbidden: Only Super Admins can delete a Super Admin account.",
-          });
-        }
-
         const superAdminRole = await prisma.role.findUnique({
           where: { name: "Super Admin" },
         });
@@ -866,22 +832,13 @@ export async function usersRoutes(app: FastifyInstance) {
         return reply.status(400).send({ error: "Cannot ban yourself" });
       }
 
-      const [actorAuth, targetRoles] = await Promise.all([
-        permissionService.getAuthorizationContext(actor.id),
-        roleService.getUserRoles(id),
-      ]);
+      const targetRoles = await roleService.getUserRoles(id);
 
       const targetIsSuperAdmin = targetRoles.some(
         (r) => r.name.toLowerCase() === "super admin",
       );
 
       if (targetIsSuperAdmin) {
-        if (!actorAuth.isSuperAdmin) {
-          return reply.status(403).send({
-            error: "Forbidden: Only Super Admins can suspend a Super Admin account.",
-          });
-        }
-
         const superAdminRole = await prisma.role.findUnique({
           where: { name: "Super Admin" },
         });

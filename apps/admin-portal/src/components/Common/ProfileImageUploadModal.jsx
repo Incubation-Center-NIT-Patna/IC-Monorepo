@@ -27,6 +27,7 @@ export default function ProfileImageUploadModal({
   saveText = 'Save',
 }) {
   const [selectedImage, setSelectedImage] = useState(initialImage);
+  const [pendingFile, setPendingFile] = useState(null);
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
   const [isUploading, setIsUploading] = useState(false);
@@ -34,19 +35,37 @@ export default function ProfileImageUploadModal({
   const [isDragging, setIsDragging] = useState(false);
 
   const fileInputRef = useRef(null);
+  const objectUrlRef = useRef(null);
+
+  const revokePreviewUrl = () => {
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+  };
 
   useEffect(() => {
+    let active = true;
     if (isOpen) {
-      setSelectedImage(initialImage);
-      setZoom(1);
-      setRotation(0);
-      setError('');
+      revokePreviewUrl();
+      Promise.resolve().then(() => {
+        if (!active) return;
+        setSelectedImage(initialImage);
+        setPendingFile(null);
+        setZoom(1);
+        setRotation(0);
+        setError('');
+      });
     }
+    return () => {
+      active = false;
+      revokePreviewUrl();
+    };
   }, [isOpen, initialImage]);
 
   if (!isOpen) return null;
 
-  const handleFileSelect = async (file) => {
+  const handleFileSelect = (file) => {
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
@@ -59,29 +78,15 @@ export default function ProfileImageUploadModal({
       return;
     }
 
-    try {
-      setIsUploading(true);
-      setError('');
+    revokePreviewUrl();
+    const previewUrl = URL.createObjectURL(file);
+    objectUrlRef.current = previewUrl;
 
-      const formData = new FormData();
-      formData.append('file', file);
-
-      const data = await apiClient.post('/upload', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
-
-      if (data && data.success && data.url) {
-        setSelectedImage(data.url);
-      } else {
-        throw new Error(data?.message || 'Upload failed');
-      }
-    } catch (err) {
-      setError(err?.message || 'Image upload failed. Please try again.');
-    } finally {
-      setIsUploading(false);
-      setZoom(1);
-      setRotation(0);
-    }
+    setPendingFile(file);
+    setSelectedImage(previewUrl);
+    setError('');
+    setZoom(1);
+    setRotation(0);
   };
 
   const handleDragOver = (e) => {
@@ -102,9 +107,76 @@ export default function ProfileImageUploadModal({
     }
   };
 
-  const handleSave = () => {
-    onSave(selectedImage);
-    onClose();
+  const renderTransformedFile = async (file, previewSrc, zoomFactor, rotationDeg) => {
+    if (zoomFactor === 1 && rotationDeg === 0) return file;
+
+    const img = await new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = reject;
+      image.src = previewSrc;
+    });
+
+    const size = 400;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+
+    ctx.translate(size / 2, size / 2);
+    ctx.rotate((rotationDeg * Math.PI) / 180);
+    ctx.scale(zoomFactor, zoomFactor);
+
+    const coverScale = Math.max(size / img.width, size / img.height);
+    const drawW = img.width * coverScale;
+    const drawH = img.height * coverScale;
+    ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+
+    const outputType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, outputType, 0.92));
+    if (!blob) return file;
+    return new File([blob], file.name || 'avatar.jpg', { type: outputType });
+  };
+
+  const handleSave = async () => {
+    if (!pendingFile) {
+      onSave(selectedImage);
+      onClose();
+      return;
+    }
+
+    try {
+      setIsUploading(true);
+      setError('');
+
+      const fileToUpload = await renderTransformedFile(
+        pendingFile,
+        selectedImage,
+        zoom,
+        rotation
+      );
+
+      const formData = new FormData();
+      formData.append('file', fileToUpload);
+
+      const data = await apiClient.post('/upload', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+
+      if (data && data.success && data.url) {
+        revokePreviewUrl();
+        setPendingFile(null);
+        onSave(data.url);
+        onClose();
+      } else {
+        throw new Error(data?.message || 'Upload failed');
+      }
+    } catch (err) {
+      setError(err?.message || 'Image upload failed. Please try again.');
+    } finally {
+      setIsUploading(false);
+    }
   };
 
   const modalContent = (
@@ -250,7 +322,11 @@ export default function ProfileImageUploadModal({
               {selectedImage && (
                 <button
                   type="button"
-                  onClick={() => setSelectedImage('')}
+                  onClick={() => {
+                    revokePreviewUrl();
+                    setPendingFile(null);
+                    setSelectedImage('');
+                  }}
                   className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
                   title="Remove photo"
                 >
@@ -266,7 +342,7 @@ export default function ProfileImageUploadModal({
               </button>
               <button
                 type="button"
-                disabled={!selectedImage}
+                disabled={!selectedImage || isUploading}
                 onClick={handleSave}
                 className="inline-flex items-center gap-1 px-4 py-1.5 rounded-lg bg-[#1E40AF] dark:bg-blue-600 hover:bg-[#1E3A8A] dark:hover:bg-blue-500 text-white font-semibold text-xs shadow-xs transition-colors disabled:opacity-40 cursor-pointer"
               >

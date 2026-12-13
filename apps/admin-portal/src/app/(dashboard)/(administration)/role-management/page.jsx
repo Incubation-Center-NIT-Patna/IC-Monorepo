@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { PERMISSIONS } from '@/constants/rbac';
 import ProtectedRoute from '@/components/auth/ProtectedRoute';
-import PageHeader from '@/components/common/PageHeader';
+import PageHeader from '@/components/Common/PageHeader';
 import DataTable from '@/components/Common/DataTable';
 import Toast from '@/components/Common/Toast';
 import TableActionButton from '@/components/Common/TableActionButton';
@@ -93,6 +93,7 @@ export default function RoleManagementPage() {
   const [roleForm, setRoleForm] = useState({
     name: '',
     bundleIds: [],
+    permissionKeys: [],
   });
   const [deleteRoleTarget, setDeleteRoleTarget] = useState(null);
 
@@ -117,7 +118,13 @@ export default function RoleManagementPage() {
   }, []);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   const resourceBundles = useMemo(
@@ -131,25 +138,29 @@ export default function RoleManagementPage() {
     [canonicalPermissions]
   );
 
+  const getRolePermKeySet = useCallback((role) => {
+    return new Set(
+      (role?.permissions || []).map((p) =>
+        typeof p === 'string' ? p : p.key || `${p.resource}:${p.action}:${String(p.scope || '').toLowerCase()}`
+      )
+    );
+  }, []);
+
   const getRoleBundleIds = useCallback(
     (role) => {
       if (!role) return [];
       if (role.name === 'Super Admin') return resourceBundles.map((b) => b.id);
-      const roleKeys = new Set(
-        (role.permissions || []).map((p) =>
-          typeof p === 'string' ? p : p.key || `${p.resource}:${p.action}:${p.scope}`
-        )
-      );
+      const roleKeys = getRolePermKeySet(role);
       return resourceBundles
         .filter((b) => b.perms.some((p) => roleKeys.has(p.key)))
         .map((b) => b.id);
     },
-    [resourceBundles]
+    [resourceBundles, getRolePermKeySet]
   );
 
   const handleOpenCreate = () => {
     setEditingRole(null);
-    setRoleForm({ name: '', bundleIds: [] });
+    setRoleForm({ name: '', bundleIds: [], permissionKeys: [] });
     setIsModalOpen(true);
   };
 
@@ -159,20 +170,57 @@ export default function RoleManagementPage() {
       setRoleForm({
         name: role.name || '',
         bundleIds: getRoleBundleIds(role),
+        permissionKeys: Array.from(getRolePermKeySet(role)),
       });
       setIsModalOpen(true);
     },
-    [getRoleBundleIds]
+    [getRoleBundleIds, getRolePermKeySet]
   );
 
   const toggleBundle = (bundleId) => {
+    const bundle = resourceBundles.find((b) => b.id === bundleId);
+    if (!bundle) return;
+    const bundleKeys = new Set(bundle.perms.map((p) => p.key));
+
     setRoleForm((prev) => {
       const exists = prev.bundleIds.includes(bundleId);
+      const nextBundleIds = exists
+        ? prev.bundleIds.filter((id) => id !== bundleId)
+        : [...prev.bundleIds, bundleId];
+
+      const nextKeys = new Set(prev.permissionKeys);
+      if (exists) {
+        bundleKeys.forEach((k) => nextKeys.delete(k));
+      } else {
+        bundleKeys.forEach((k) => nextKeys.add(k));
+      }
+
       return {
         ...prev,
-        bundleIds: exists
-          ? prev.bundleIds.filter((id) => id !== bundleId)
-          : [...prev.bundleIds, bundleId],
+        bundleIds: nextBundleIds,
+        permissionKeys: Array.from(nextKeys),
+      };
+    });
+  };
+
+  const togglePermissionKey = (bundle, permKey) => {
+    setRoleForm((prev) => {
+      const nextKeys = new Set(prev.permissionKeys);
+      if (nextKeys.has(permKey)) {
+        nextKeys.delete(permKey);
+      } else {
+        nextKeys.add(permKey);
+      }
+
+      const hasAnyInBundle = bundle.perms.some((p) => nextKeys.has(p.key));
+      const nextBundleIds = hasAnyInBundle
+        ? Array.from(new Set([...prev.bundleIds, bundle.id]))
+        : prev.bundleIds.filter((id) => id !== bundle.id);
+
+      return {
+        ...prev,
+        bundleIds: nextBundleIds,
+        permissionKeys: Array.from(nextKeys),
       };
     });
   };
@@ -183,14 +231,7 @@ export default function RoleManagementPage() {
 
     setSavingRole(true);
     try {
-      const permKeys = [];
-      roleForm.bundleIds.forEach((bId) => {
-        const bundle = resourceBundles.find((b) => b.id === bId);
-        if (bundle) {
-          bundle.perms.forEach((p) => permKeys.push(p.key));
-        }
-      });
-      const uniqueKeys = Array.from(new Set(permKeys));
+      const uniqueKeys = Array.from(new Set(roleForm.permissionKeys));
 
       if (editingRole) {
         const isCore = editingRole.isSystem || CORE_ROLE_ORDER.includes(editingRole.name);
@@ -224,7 +265,7 @@ export default function RoleManagementPage() {
     } catch (err) {
       setToast({
         type: 'error',
-        message: err.response?.data?.error || err.message || 'Failed to save role.',
+        message: err.message || 'Failed to save role.',
       });
     } finally {
       setSavingRole(false);
@@ -244,7 +285,7 @@ export default function RoleManagementPage() {
     } catch (err) {
       setToast({
         type: 'error',
-        message: err.response?.data?.error || err.message || 'Failed to delete role.',
+        message: err.message || 'Failed to delete role.',
       });
       setDeleteRoleTarget(null);
     }
@@ -284,17 +325,35 @@ export default function RoleManagementPage() {
         sortable: false,
         render: (role) => {
           const isSuper = role.name === 'Super Admin';
-          const bundleLabels = isSuper
-            ? ['All Resources (Full Authority)']
-            : resourceBundles
-                .filter((b) => getRoleBundleIds(role).includes(b.id))
-                .map((b) => b.label);
+          if (isSuper) {
+            return (
+              <div className="flex flex-wrap gap-1.5">
+                <Badge variant="purple" size="xs">
+                  All Resources (Full Authority)
+                </Badge>
+              </div>
+            );
+          }
 
-          return bundleLabels.length > 0 ? (
+          const roleKeys = getRolePermKeySet(role);
+          const bundleBadges = resourceBundles
+            .map((b) => {
+              const granted = b.perms.filter((p) => roleKeys.has(p.key)).length;
+              if (granted === 0) return null;
+              const isPartial = granted < b.perms.length;
+              return {
+                id: b.id,
+                label: isPartial ? `${b.label} (${granted}/${b.perms.length})` : b.label,
+                isPartial,
+              };
+            })
+            .filter(Boolean);
+
+          return bundleBadges.length > 0 ? (
             <div className="flex flex-wrap gap-1.5">
-              {bundleLabels.map((lbl) => (
-                <Badge key={lbl} variant={isSuper ? 'purple' : 'blue'} size="xs">
-                  {lbl}
+              {bundleBadges.map((b) => (
+                <Badge key={b.id} variant={b.isPartial ? 'slate' : 'blue'} size="xs">
+                  {b.label}
                 </Badge>
               ))}
             </div>
@@ -343,7 +402,7 @@ export default function RoleManagementPage() {
         },
       },
     ],
-    [resourceBundles, getRoleBundleIds, handleOpenEdit]
+    [resourceBundles, getRolePermKeySet, handleOpenEdit]
   );
 
   return (
@@ -450,21 +509,65 @@ export default function RoleManagementPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {resourceBundles.map((bundle) => {
                       const selected = roleForm.bundleIds.includes(bundle.id);
+                      const activeKeySet = new Set(roleForm.permissionKeys);
+                      const grantedCount = bundle.perms.filter((p) =>
+                        activeKeySet.has(p.key)
+                      ).length;
+                      const isPartial = grantedCount > 0 && grantedCount < bundle.perms.length;
+
                       return (
-                        <button
+                        <div
                           key={bundle.id}
-                          type="button"
-                          disabled={isEditingSuperAdmin}
-                          onClick={() => toggleBundle(bundle.id)}
-                          className={`px-3 py-2.5 rounded-lg border text-left text-xs font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                          className={`rounded-lg border transition-colors ${
                             selected
-                              ? 'bg-blue-50 dark:bg-blue-500/15 border-blue-200 dark:border-blue-500/30 text-[#1E40AF] dark:text-blue-300'
-                              : 'bg-white dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+                              ? 'bg-blue-50 dark:bg-blue-500/15 border-blue-200 dark:border-blue-500/30'
+                              : 'bg-white dark:bg-slate-900/70 border-slate-200 dark:border-slate-800'
                           }`}
                         >
-                          <span className="truncate">{bundle.label}</span>
-                          {selected && <CheckCircle2 className="w-4 h-4 shrink-0" />}
-                        </button>
+                          <button
+                            type="button"
+                            disabled={isEditingSuperAdmin}
+                            onClick={() => toggleBundle(bundle.id)}
+                            className={`w-full px-3 py-2.5 text-left text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer ${
+                              selected
+                                ? 'text-[#1E40AF] dark:text-blue-300'
+                                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                            }`}
+                          >
+                            <span className="truncate flex items-center gap-1.5">
+                              <span>{bundle.label}</span>
+                              {isPartial && (
+                                <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300">
+                                  {grantedCount}/{bundle.perms.length}
+                                </span>
+                              )}
+                            </span>
+                            {selected && <CheckCircle2 className="w-4 h-4 shrink-0" />}
+                          </button>
+
+                          {isPartial && (
+                            <div className="px-3 pb-2.5 pt-1 border-t border-blue-200/60 dark:border-blue-500/20 flex flex-wrap gap-1.5">
+                              {bundle.perms.map((perm) => {
+                                const permChecked = activeKeySet.has(perm.key);
+                                return (
+                                  <button
+                                    key={perm.key}
+                                    type="button"
+                                    disabled={isEditingSuperAdmin}
+                                    onClick={() => togglePermissionKey(bundle, perm.key)}
+                                    className={`px-2 py-0.5 rounded text-[10px] font-medium border transition-colors cursor-pointer ${
+                                      permChecked
+                                        ? 'bg-[#1E40AF] dark:bg-blue-600 text-white border-transparent'
+                                        : 'bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                                    }`}
+                                  >
+                                    {perm.resource}:{perm.action}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
                       );
                     })}
                   </div>

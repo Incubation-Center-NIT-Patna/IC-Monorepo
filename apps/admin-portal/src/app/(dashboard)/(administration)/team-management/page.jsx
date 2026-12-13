@@ -1,152 +1,36 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { PERMISSIONS } from '@/constants/rbac';
+import { POSITION_PRESETS, getPositionRank } from '@repo/rbac';
 import ProtectedRoute from '@/components/auth/ProtectedRoute';
-import PageHeader from '@/components/common/PageHeader';
+import PageHeader from '@/components/Common/PageHeader';
 import Toast from '@/components/Common/Toast';
 import TableActionButton from '@/components/Common/TableActionButton';
-import { Button, Input, Badge, Card, ConfirmModal } from '@/components/ui';
+import PendingMemberRequests from '@/components/Common/PendingMemberRequests';
+import { Button, Input, Badge, Card } from '@/components/ui';
 import apiClient from '@/lib/api';
 import TeamService from '@/services/admin/teamService';
 import {
-  Users,
   Users2,
-  Shield,
   Plus,
   Edit2,
-  Trash2,
-  CheckCircle2,
   X,
-  Save,
   Loader2,
   AlertCircle,
   RefreshCw,
-  Search,
-  Image as ImageIcon,
-  Bell,
-  CalendarDays,
-  Rocket,
-  Mic,
-  Inbox,
-  ClipboardCheck,
-  Activity,
-  Eye,
 } from '@/components/icons';
-
-const TEAM_SECTIONS = [
-  { id: 'ALL', label: 'All Teams' },
-  { id: 'OPERATIONAL', label: 'Operational' },
-  { id: 'GLOBAL', label: 'Executive' },
-  { id: 'FACULTY', label: 'Faculty Team' },
-];
-
-const POSITION_PRESETS = {
-  OPERATIONAL: ['Lead', 'Co-Lead', 'Member'],
-  GLOBAL: [
-    'President',
-    'Vice President',
-    'Secretary',
-    'Club Secretary',
-    'Joint Secretary',
-    'Treasurer',
-    'Coordinator',
-    'Co-Coordinator',
-    'Member',
-  ],
-  FACULTY: ['Professor-In-Charge', 'Faculty Advisor', 'Faculty Mentor', 'Member'],
-};
-
-const TEAM_ADMIN_POSITIONS = new Set([
-  'lead',
-  'co-lead',
-  'colead',
-  'president',
-  'vice president',
-  'secretary',
-  'club secretary',
-  'joint secretary',
-  'treasurer',
-  'coordinator',
-  'co-coordinator',
-  'professor-in-charge',
-  'faculty advisor',
-]);
-
-const RESOURCE_ACCESS_OPTIONS = [
-  {
-    id: 'induction',
-    label: 'Induction Services',
-    icon: ClipboardCheck,
-    keys: [
-      'induction_application:read:any',
-      'induction_application:update:any',
-      'induction_evaluation:read:any',
-      'induction_evaluation:create:any',
-      'induction_evaluation:update:any',
-      'induction_interview:assign:any',
-      'induction_settings:read:any',
-      'induction_settings:update:any',
-      'induction_account:read:any',
-      'induction_account:create:any',
-      'induction_account:update:any',
-    ],
-  },
-  {
-    id: 'inquiries',
-    label: 'Inquiries',
-    icon: Inbox,
-    keys: ['cms_queries:manage:any'],
-  },
-  {
-    id: 'notices_faqs',
-    label: 'Notices + FAQs',
-    icon: Bell,
-    keys: ['cms_notices:manage:any', 'cms_faqs:manage:any'],
-  },
-  {
-    id: 'incubations',
-    label: 'Incubations',
-    icon: Rocket,
-    keys: ['cms_incubations:manage:any'],
-  },
-  {
-    id: 'talks',
-    label: 'Entrepreneurship Talks',
-    icon: Mic,
-    keys: ['cms_talks:manage:any'],
-  },
-  {
-    id: 'events',
-    label: 'Events',
-    icon: CalendarDays,
-    keys: ['cms_events:manage:any'],
-  },
-  {
-    id: 'gallery',
-    label: 'Gallery',
-    icon: ImageIcon,
-    keys: ['cms_gallery:manage:any'],
-  },
-];
-
-function getTeamResourceLabels(teamPermissions = []) {
-  const keys = new Set(teamPermissions.map((p) => p.key));
-  return RESOURCE_ACCESS_OPTIONS.filter((opt) =>
-    opt.keys.some((k) => keys.has(k))
-  ).map((opt) => opt.label);
-}
 
 export default function TeamsManagementPage() {
   const router = useRouter();
-  const { currentUser, isSuperAdmin, hasPermission } = useAuth();
+  const { currentUser, isSuperAdmin, isLoading: authLoading } = useAuth();
+  const hasLoadedRef = useRef(false);
   const canManageAllTeams = isSuperAdmin;
   const [teams, setTeams] = useState([]);
   const [allUsers, setAllUsers] = useState([]);
   const [allRoles, setAllRoles] = useState([]);
-  const [overview, setOverview] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [toast, setToast] = useState(null);
 
@@ -165,14 +49,13 @@ export default function TeamsManagementPage() {
   const [modalLoading, setModalLoading] = useState(false);
   const [modalError, setModalError] = useState('');
 
-  const [deleteConfirmTeam, setDeleteConfirmTeam] = useState(null);
   const [memberRequests, setMemberRequests] = useState([]);
   const [processingRequestId, setProcessingRequestId] = useState(null);
 
   const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [teamsList, usersRes, rolesRes, overviewRes, requestsList] = await Promise.all([
+      const [teamsList, usersRes, rolesRes, requestsList] = await Promise.all([
         TeamService.getTeams(),
         canManageAllTeams
           ? apiClient.get('/users?limit=100').catch(() => ({ users: [] }))
@@ -180,7 +63,6 @@ export default function TeamsManagementPage() {
         canManageAllTeams
           ? apiClient.get('/roles').catch(() => ({ roles: [] }))
           : Promise.resolve({ roles: [] }),
-        TeamService.getOverview().catch(() => null),
         isSuperAdmin
           ? TeamService.getMemberRequests({ status: 'PENDING' }).catch(() => [])
           : Promise.resolve([]),
@@ -188,7 +70,6 @@ export default function TeamsManagementPage() {
       setTeams(Array.isArray(teamsList) ? teamsList : teamsList?.teams || []);
       setAllUsers(usersRes?.users || []);
       setAllRoles(rolesRes?.roles || []);
-      if (overviewRes) setOverview(overviewRes);
       setMemberRequests(requestsList || []);
     } catch (err) {
       console.error('Failed to load teams data:', err);
@@ -207,7 +88,7 @@ export default function TeamsManagementPage() {
     } catch (err) {
       setToast({
         type: 'error',
-        message: err?.response?.data?.error || err?.message || 'Failed to approve request.',
+        message: err?.message || 'Failed to approve request.',
       });
     } finally {
       setProcessingRequestId(null);
@@ -223,7 +104,7 @@ export default function TeamsManagementPage() {
     } catch (err) {
       setToast({
         type: 'error',
-        message: err?.response?.data?.error || err?.message || 'Failed to reject request.',
+        message: err?.message || 'Failed to reject request.',
       });
     } finally {
       setProcessingRequestId(null);
@@ -231,28 +112,29 @@ export default function TeamsManagementPage() {
   };
 
   useEffect(() => {
+    if (authLoading) return;
+
     if (!isSuperAdmin) {
-      const directTeamId = currentUser?.teams?.[0]?.id;
-      if (directTeamId) {
-        router.replace(`/team-management/${directTeamId}`);
+      const targetTeamId =
+        currentUser?.teams?.[0]?.id ||
+        (teams.length > 0
+          ? (
+              teams.find((t) =>
+                (t.members || []).some((m) => m.id === currentUser?.id)
+              ) || teams[0]
+            )?.id
+          : null);
+      if (targetTeamId) {
+        router.replace(`/team-management/${targetTeamId}`);
         return;
       }
     }
-    loadData();
-  }, [isSuperAdmin, currentUser, router, loadData]);
 
-  useEffect(() => {
-    if (!isSuperAdmin && !isLoading && teams.length > 0) {
-      const myTeam = teams.find((t) =>
-        (t.members || []).some((m) => m.id === currentUser?.id)
-      ) || teams[0];
-      if (myTeam?.id) {
-        router.replace(`/team-management/${myTeam.id}`);
-      }
+    if (!hasLoadedRef.current) {
+      hasLoadedRef.current = true;
+      loadData();
     }
-  }, [isSuperAdmin, isLoading, teams, currentUser, router]);
-
-  const filteredTeams = teams;
+  }, [authLoading, isSuperAdmin, currentUser, teams, router, loadData]);
 
   const handleOpenCreate = () => {
     setEditingTeam(null);
@@ -272,16 +154,8 @@ export default function TeamsManagementPage() {
   const handleOpenEdit = (team) => {
     setEditingTeam(team);
     const members = team.members || [];
-    const lead = members.find((m) =>
-      ['lead', 'club secretary', 'professor-in-charge'].includes(
-        (m.position || '').toLowerCase()
-      )
-    );
-    const coLeads = members.filter((m) =>
-      ['co-lead', 'joint secretary', 'coordinator', 'co-coordinator'].includes(
-        (m.position || '').toLowerCase()
-      )
-    );
+    const lead = members.find((m) => getPositionRank(m.position) === 3);
+    const coLeads = members.filter((m) => getPositionRank(m.position) === 2);
     setFormData({
       name: team.name || '',
       description: team.description || '',
@@ -306,50 +180,44 @@ export default function TeamsManagementPage() {
     setModalError('');
 
     try {
-      const leadershipIds = new Set(
-        [formData.leadUserId, formData.coLead1UserId, formData.coLead2UserId].filter(
-          Boolean
-        )
-      );
-
-      const preservedMembers = (editingTeam?.members || [])
-        .filter(
-          (m) =>
-            !leadershipIds.has(m.id) &&
-            !['lead', 'co-lead'].includes((m.position || '').toLowerCase())
-        )
-        .map((m) => ({
-          userId: m.id,
-          position: m.position || 'Member',
-        }));
-
-      const leadershipMembers = [];
-      if (formData.leadUserId) {
-        leadershipMembers.push({ userId: formData.leadUserId, position: 'Lead' });
-      }
-      if (formData.coLead1UserId) {
-        leadershipMembers.push({ userId: formData.coLead1UserId, position: 'Co-Lead' });
-      }
-      if (formData.coLead2UserId) {
-        leadershipMembers.push({ userId: formData.coLead2UserId, position: 'Co-Lead' });
-      }
-
-      const payload = {
+      const basePayload = {
         name: formData.name.trim(),
         description: formData.description.trim(),
         type: formData.type,
         roleIds: formData.roleId ? [formData.roleId] : [],
-        members: [...leadershipMembers, ...preservedMembers],
       };
 
       if (editingTeam) {
-        await TeamService.updateTeam(editingTeam.id, payload);
+        const updatePayload = { ...basePayload };
+        if (formData.type === 'OPERATIONAL') {
+          updatePayload.leadUserId = formData.leadUserId || null;
+          updatePayload.coLeadUserIds = [
+            formData.coLead1UserId,
+            formData.coLead2UserId,
+          ].filter(Boolean);
+        }
+        await TeamService.updateTeam(editingTeam.id, updatePayload);
         setToast({
           type: 'success',
           message: `Team "${formData.name}" updated.`,
         });
       } else {
-        await TeamService.createTeam(payload);
+        const leadershipMembers = [];
+        if (formData.type === 'OPERATIONAL') {
+          if (formData.leadUserId) {
+            leadershipMembers.push({ userId: formData.leadUserId, position: 'Lead' });
+          }
+          if (formData.coLead1UserId) {
+            leadershipMembers.push({ userId: formData.coLead1UserId, position: 'Co-Lead' });
+          }
+          if (formData.coLead2UserId) {
+            leadershipMembers.push({ userId: formData.coLead2UserId, position: 'Co-Lead' });
+          }
+        }
+        await TeamService.createTeam({
+          ...basePayload,
+          ...(leadershipMembers.length > 0 ? { members: leadershipMembers } : {}),
+        });
         setToast({
           type: 'success',
           message: `Team "${formData.name}" created.`,
@@ -359,36 +227,11 @@ export default function TeamsManagementPage() {
       setIsModalOpen(false);
       await loadData();
     } catch (err) {
-      const msg = err.response?.data?.error || err.message || 'Operation failed';
+      const msg = err?.message || 'Operation failed';
       setModalError(typeof msg === 'string' ? msg : JSON.stringify(msg));
     } finally {
       setModalLoading(false);
     }
-  };
-
-  const handleDeleteTeam = async () => {
-    if (!deleteConfirmTeam) return;
-    try {
-      await TeamService.deleteTeam(deleteConfirmTeam.id);
-      setToast({
-        type: 'success',
-        message: `Team "${deleteConfirmTeam.name}" deleted.`,
-      });
-      setDeleteConfirmTeam(null);
-      await loadData();
-    } catch (err) {
-      setToast({
-        type: 'error',
-        message: err?.message || 'Failed to delete team.',
-      });
-      setDeleteConfirmTeam(null);
-    }
-  };
-
-  const sectionBadge = (type) => {
-    if (type === 'GLOBAL') return { label: 'Executive', variant: 'purple' };
-    if (type === 'FACULTY') return { label: 'Faculty Team', variant: 'amber' };
-    return { label: 'Operational', variant: 'blue' };
   };
 
   if (!isSuperAdmin) {
@@ -449,97 +292,14 @@ export default function TeamsManagementPage() {
           }
         />
 
-        {isSuperAdmin && memberRequests.length > 0 && (
-          <Card
-            padding="p-0"
-            className="overflow-hidden border border-slate-200 dark:border-[#1B202C] rounded-lg"
-          >
-            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-[#1B202C] flex items-center justify-between bg-slate-50/80 dark:bg-[#07090E]">
-              <div className="flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-amber-500" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-white">
-                  Pending Member Requests ({memberRequests.length})
-                </h3>
-              </div>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                Requests submitted by Team Leads &amp; Co-Leads
-              </span>
-            </div>
-            <div className="divide-y divide-slate-200 dark:divide-[#1B202C]">
-              {memberRequests.map((req) => {
-                const isDelete = req.type === 'DELETE_MEMBER' || req.type === 'REMOVE_MEMBER';
-                const isCreateNew = req.type === 'ADD_NEW' || req.type === 'CREATE_AND_ADD_MEMBER';
-                const targetLabel =
-                  req.targetUser?.name ||
-                  req.targetUser?.email ||
-                  req.payload?.name ||
-                  req.payload?.email ||
-                  'Member';
-                const targetEmail = req.targetUser?.email || req.payload?.email;
-                const positionLabel = req.payload?.position;
-                const busy = processingRequestId === req.id;
-
-                return (
-                  <div
-                    key={req.id}
-                    className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-[#0B0D13]"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant={isDelete ? 'red' : 'emerald'} size="xs">
-                          {isDelete
-                            ? 'Delete Member'
-                            : isCreateNew
-                              ? 'New User + Add'
-                              : 'Add Member'}
-                        </Badge>
-                        <span className="text-xs font-bold text-slate-900 dark:text-white">
-                          {targetLabel}
-                        </span>
-                        {targetEmail && targetEmail !== targetLabel && (
-                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                            ({targetEmail})
-                          </span>
-                        )}
-                        <Badge variant="blue" size="xs">
-                          {req.team?.name === 'Executive & Global Leadership'
-                            ? 'Executive'
-                            : req.team?.name || 'Team'}
-                        </Badge>
-                        {positionLabel && !isDelete && (
-                          <Badge variant="slate" size="xs">
-                            {positionLabel}
-                          </Badge>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Requested by {req.requestedBy?.name || req.requestedBy?.email || 'Team Lead'}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => handleApproveMemberRequest(req.id)}
-                      >
-                        {busy ? 'Processing...' : 'Approve'}
-                      </Button>
-                      <Button
-                        variant="danger"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => handleRejectMemberRequest(req.id)}
-                      >
-                        Reject
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </Card>
+        {isSuperAdmin && (
+          <PendingMemberRequests
+            requests={memberRequests}
+            processingId={processingRequestId}
+            subtitle="Requests submitted by Team Leads & Co-Leads"
+            onApprove={handleApproveMemberRequest}
+            onReject={handleRejectMemberRequest}
+          />
         )}
 
         {/* Teams Tabular View */}
@@ -548,7 +308,7 @@ export default function TeamsManagementPage() {
             <Loader2 className="w-8 h-8 animate-spin text-[#1E40AF] dark:text-blue-400" />
             <p className="text-xs text-slate-500 dark:text-slate-300 mt-3 font-semibold">Loading teams...</p>
           </div>
-        ) : filteredTeams.length === 0 ? (
+        ) : teams.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 bg-white dark:bg-[#0B0D13] rounded-lg border border-slate-200 dark:border-[#1B202C] text-center p-6">
             <Users2 className="w-12 h-12 text-slate-300 dark:text-slate-600 mb-3" />
             <h3 className="text-sm font-bold text-slate-800 dark:text-white">No teams found</h3>
@@ -576,7 +336,7 @@ export default function TeamsManagementPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-[#1B202C] text-xs">
-                  {filteredTeams.map((team) => {
+                  {teams.map((team) => {
                     const members = team.members || [];
                     return (
                       <tr
@@ -587,7 +347,7 @@ export default function TeamsManagementPage() {
                         <td className="py-3.5 px-4">
                           <div className="min-w-[200px]">
                             <div className="font-bold text-slate-900 dark:text-white text-sm group-hover:text-[#1E40AF] dark:group-hover:text-blue-400 transition-colors">
-                              {team.name === 'Executive & Global Leadership' ? 'Executive' : team.name}
+                              {team.name}
                             </div>
                             <div className="text-[11px] text-slate-500 dark:text-slate-300 line-clamp-1">
                               {team.description || 'Click to manage team info & members'}
@@ -696,28 +456,28 @@ export default function TeamsManagementPage() {
                 {/* 2. Team Role (Select Only One) */}
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Team Role (Assigned to Whole Team)
+                    Team Role
                   </label>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
-                    All members of this team inherit this role automatically.
+                    Inherited by all team members.
                   </p>
                   <select
                     value={formData.roleId}
                     onChange={(e) => setFormData({ ...formData, roleId: e.target.value })}
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-[#1E40AF] dark:focus:border-blue-500"
                   >
-                    <option value="">No team role selected</option>
+                    <option value="">No role selected</option>
                     {allRoles.map((role) => (
                       <option key={role.id} value={role.id}>
                         {role.name}
-                        {role.description ? ` — ${role.description}` : ''}
                       </option>
                     ))}
                   </select>
                 </div>
 
-                {/* 3. Team Leadership (1 Lead, 1 Co-Lead, optional Co-Lead 2) */}
-                <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                {/* 3. Team Leadership (Operational teams only: 1 Lead, 1 Co-Lead, optional Co-Lead 2) */}
+                {formData.type === 'OPERATIONAL' && (
+                  <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
                   <div>
                     <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
                       Team Leadership
@@ -816,6 +576,7 @@ export default function TeamsManagementPage() {
                     </div>
                   </div>
                 </div>
+                )}
 
                 {/* Footer */}
                 <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2.5">
@@ -846,15 +607,6 @@ export default function TeamsManagementPage() {
           </div>
         )}
 
-        <ConfirmModal
-          isOpen={Boolean(deleteConfirmTeam)}
-          onClose={() => setDeleteConfirmTeam(null)}
-          onConfirm={handleDeleteTeam}
-          title="Delete Team"
-          message={`Are you sure you want to delete "${deleteConfirmTeam?.name}"? Members will lose permissions granted by this team.`}
-          confirmText="Delete Team"
-          variant="danger"
-        />
       </div>
     </ProtectedRoute>
   );

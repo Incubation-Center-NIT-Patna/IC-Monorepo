@@ -5,7 +5,8 @@ import { ContentService } from '@/services/main-website/contentService';
 import { PERMISSIONS } from '@/constants/rbac';
 import ProtectedRoute from '@/components/auth/ProtectedRoute';
 import DataTable from '@/components/Common/DataTable';
-import PageHeader from '@/components/common/PageHeader';
+import PageHeader from '@/components/Common/PageHeader';
+import Toast from '@/components/Common/Toast';
 import { Button, Badge, ConfirmModal } from '@/components/ui';
 import {
   Inbox,
@@ -17,6 +18,16 @@ import {
   Building2,
 } from '@/components/icons';
 
+function formatSubmittedAt(value, fallback = 'Recent') {
+  if (!value) return fallback;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return new Intl.DateTimeFormat('en-IN', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(date);
+}
+
 export default function IncubationQueriesPage() {
   const [queries, setQueries] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -26,6 +37,7 @@ export default function IncubationQueriesPage() {
   const [isSavingReply, setIsSavingReply] = useState(false);
   const [deleteId, setDeleteId] = useState(null);
   const [pendingStatus, setPendingStatus] = useState(null);
+  const [toast, setToast] = useState(null);
 
   const loadData = useCallback(async () => {
     try {
@@ -34,13 +46,20 @@ export default function IncubationQueriesPage() {
       setQueries(items || []);
     } catch (err) {
       console.error('Failed to load queries:', err);
+      setToast({ type: 'error', message: err?.message || 'Failed to load inquiries.' });
     } finally {
       setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   const handleOpenQuery = (query) => {
@@ -76,21 +95,32 @@ export default function IncubationQueriesPage() {
   };
 
   const handleUpdateStatus = async (id, newStatus) => {
-    await ContentService.updateItem('queries', id, { status: newStatus });
-    await loadData();
-    if (selectedQuery && selectedQuery.id === id) {
-      setSelectedQuery((prev) => (prev ? { ...prev, status: newStatus } : null));
+    try {
+      await ContentService.updateItem('queries', id, { status: newStatus });
+      await loadData();
+      if (selectedQuery && selectedQuery.id === id) {
+        setSelectedQuery((prev) => (prev ? { ...prev, status: newStatus } : null));
+      }
+      setToast({ type: 'success', message: `Inquiry status updated to ${newStatus}.` });
+    } catch (err) {
+      setToast({ type: 'error', message: err?.message || 'Failed to update inquiry status.' });
     }
   };
 
   const handleConfirmDelete = async () => {
     if (!deleteId) return;
-    await ContentService.deleteItem('queries', deleteId);
-    await loadData();
-    if (selectedQuery && selectedQuery.id === deleteId) {
-      setSelectedQuery(null);
+    try {
+      await ContentService.deleteItem('queries', deleteId);
+      await loadData();
+      if (selectedQuery && selectedQuery.id === deleteId) {
+        setSelectedQuery(null);
+      }
+      setToast({ type: 'success', message: 'Inquiry deleted.' });
+    } catch (err) {
+      setToast({ type: 'error', message: err?.message || 'Failed to delete inquiry.' });
+    } finally {
+      setDeleteId(null);
     }
-    setDeleteId(null);
   };
 
   const statusFilteredQueries = queries.filter(
@@ -115,6 +145,7 @@ export default function IncubationQueriesPage() {
   return (
     <ProtectedRoute requiredPermission={PERMISSIONS.MANAGE_QUERIES}>
       <div className="space-y-5 animate-in fade-in duration-200">
+        <Toast toast={toast} onClose={() => setToast(null)} />
         {/* Page Header */}
         <PageHeader
           icon={Inbox}
@@ -196,7 +227,7 @@ export default function IncubationQueriesPage() {
               render: (query) => (
                 <div className="flex items-center gap-1 text-slate-500 dark:text-slate-300 text-[11px] whitespace-nowrap">
                   <Clock className="w-3 h-3 text-slate-400 dark:text-slate-400" />
-                  <span>{query.submittedAt || 'Recent'}</span>
+                  <span>{formatSubmittedAt(query.submittedAt, 'Recent')}</span>
                 </div>
               ),
             },
@@ -274,7 +305,7 @@ export default function IncubationQueriesPage() {
                     </Badge>
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    Submitted on {selectedQuery.submittedAt || 'N/A'}
+                    Submitted on {formatSubmittedAt(selectedQuery.submittedAt, 'N/A')}
                   </p>
                 </div>
                 <button

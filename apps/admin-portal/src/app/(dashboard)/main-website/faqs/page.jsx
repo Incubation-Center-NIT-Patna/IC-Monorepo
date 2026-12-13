@@ -1,35 +1,45 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
-import { ContentService } from '@/services/main-website/contentService';
-import { CategoryService } from '@/services/main-website/categoryService';
+import React, { useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { PERMISSIONS } from '@/constants/rbac';
 import ProtectedRoute from '@/components/auth/ProtectedRoute';
 import DataTable from '@/components/Common/DataTable';
-import PageHeader from '@/components/common/PageHeader';
-import { Button, Input, Select, RichTextEditor, Badge, Card, ConfirmModal } from '@/components/ui';
+import PageHeader from '@/components/Common/PageHeader';
+import Toast from '@/components/Common/Toast';
+import Modal from '@/components/Common/Modal';
+import CmsFormModal from '@/components/Common/CmsFormModal';
+import { Button, Input, Select, RichTextEditor, SafeHtml, Badge, ConfirmModal } from '@/components/ui';
 import {
   HelpCircle,
   Plus,
   Edit2,
   Trash2,
-  X,
   MessageSquare,
 } from '@/components/icons';
+import { useCmsSection } from '@/hooks/useCmsSection';
 
 export default function FaqsManagementPage() {
   const { isSuperAdmin } = useAuth();
-  const [faqs, setFaqs] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const {
+    items: faqs,
+    categories,
+    isLoading,
+    toast,
+    setToast,
+    deleteId,
+    setDeleteId,
+    saveItem,
+    confirmDelete,
+    addCategory,
+  } = useCmsSection('faqs', { hasCategories: true, label: 'FAQ' });
   const [newCatInput, setNewCatInput] = useState('');
   const [showAddCat, setShowAddCat] = useState(false);
   const [formError, setFormError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
-  const [deleteId, setDeleteId] = useState(null);
   const [selectedFaq, setSelectedFaq] = useState(null);
 
   const [formData, setFormData] = useState({
@@ -38,35 +48,13 @@ export default function FaqsManagementPage() {
     answer: '',
   });
 
-  const loadData = useCallback(async () => {
-    try {
-      setIsLoading(true);
-      const [items, cats] = await Promise.all([
-        ContentService.getItems('faqs'),
-        CategoryService.getCategories('faqs'),
-      ]);
-      setFaqs(items || []);
-      setCategories(cats || []);
-    } catch (err) {
-      console.error('Failed to load FAQs:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
-
   const handleAddCategory = async () => {
-    if (!newCatInput.trim()) return;
-    const updated = await CategoryService.addCategory('faqs', newCatInput);
-    if (updated) {
-      setCategories(updated);
-      setFormData((prev) => ({ ...prev, category: newCatInput.trim() }));
+    const val = await addCategory(newCatInput);
+    if (val) {
+      setFormData((prev) => ({ ...prev, category: val }));
+      setNewCatInput('');
+      setShowAddCat(false);
     }
-    setNewCatInput('');
-    setShowAddCat(false);
   };
 
   const handleOpenAdd = () => {
@@ -95,30 +83,22 @@ export default function FaqsManagementPage() {
     e.preventDefault();
     if (!formData.question.trim() || !formData.answer.trim()) return;
     setFormError('');
+    setIsSubmitting(true);
 
     try {
-      if (editingItem) {
-        await ContentService.updateItem('faqs', editingItem.id, formData);
-      } else {
-        await ContentService.addItem('faqs', formData);
-      }
-      await loadData();
+      await saveItem(editingItem?.id, formData);
       setIsModalOpen(false);
     } catch (err) {
-      setFormError(err?.response?.data?.error || err?.message || 'Failed to save FAQ.');
+      setFormError(err?.message || 'Failed to save FAQ.');
+    } finally {
+      setIsSubmitting(false);
     }
-  };
-
-  const handleConfirmDelete = async () => {
-    if (!deleteId) return;
-    await ContentService.deleteItem('faqs', deleteId);
-    await loadData();
-    setDeleteId(null);
   };
 
   return (
     <ProtectedRoute requiredPermission={PERMISSIONS.MANAGE_FAQS}>
       <div className="space-y-5 animate-in fade-in duration-200">
+        <Toast toast={toast} onClose={() => setToast(null)} />
         {/* Page Header */}
         <PageHeader
           icon={HelpCircle}
@@ -208,43 +188,28 @@ export default function FaqsManagementPage() {
         />
 
         {/* FAQ Detail Modal */}
-        {selectedFaq && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 dark:bg-black/75 backdrop-blur-xs animate-in fade-in">
-            <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto my-auto rounded-lg bg-white dark:bg-[#0B0D13] border border-slate-200 dark:border-[#1B202C] p-6 shadow-xl space-y-4 animate-in zoom-in-95 font-sans">
-              <div className="flex items-start justify-between pb-3 border-b border-slate-200 dark:border-[#1B202C]">
-                <div className="flex items-center gap-2">
-                  <span className="w-8 h-8 rounded-lg bg-emerald-100 dark:bg-emerald-500/18 text-emerald-800 dark:text-emerald-300 border border-transparent dark:border-emerald-500/35 flex items-center justify-center font-bold">
-                    <HelpCircle className="w-4 h-4" />
-                  </span>
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900 dark:text-white">FAQ Details</h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-300">Knowledge Base</p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setSelectedFaq(null)}
-                  className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-white rounded-md hover:bg-slate-100 dark:hover:bg-[#121622] cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+        <Modal
+          isOpen={!!selectedFaq}
+          onClose={() => setSelectedFaq(null)}
+          title="FAQ Details"
+          maxWidth="max-w-lg"
+        >
+          {selectedFaq && (
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Badge variant="emerald">{selectedFaq.category}</Badge>
+                <h3 className="text-lg font-bold text-slate-900 dark:text-white leading-snug">{selectedFaq.question}</h3>
               </div>
 
-              <div className="space-y-4">
-                <div className="space-y-2">
-                  <Badge variant="emerald">{selectedFaq.category}</Badge>
-                  <h3 className="text-lg font-bold text-slate-900 dark:text-white leading-snug">{selectedFaq.question}</h3>
+              <div className="bg-slate-50 dark:bg-[#07090E] rounded-lg p-4 text-xs text-slate-800 dark:text-white leading-relaxed border border-slate-200 dark:border-[#1B202C] space-y-2">
+                <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white text-xs">
+                  <MessageSquare className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>Answer</span>
                 </div>
-
-                <div className="bg-slate-50 dark:bg-[#07090E] rounded-lg p-4 text-xs text-slate-800 dark:text-white leading-relaxed border border-slate-200 dark:border-[#1B202C] space-y-2">
-                  <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white text-xs">
-                    <MessageSquare className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span>Answer</span>
-                  </div>
-                  <div
-                    dangerouslySetInnerHTML={{ __html: selectedFaq.answer }}
-                    className="text-xs text-slate-800 dark:text-slate-200 leading-relaxed prose prose-xs dark:prose-invert max-w-none"
-                  />
-                </div>
+                <SafeHtml
+                  html={selectedFaq.answer}
+                  className="text-xs text-slate-800 dark:text-slate-200 leading-relaxed prose prose-xs dark:prose-invert max-w-none"
+                />
               </div>
 
               <div className="pt-3 border-t border-slate-200 dark:border-[#1B202C] flex items-center justify-between">
@@ -264,83 +229,88 @@ export default function FaqsManagementPage() {
                 </Button>
               </div>
             </div>
-          </div>
-        )}
+          )}
+        </Modal>
 
         {/* Delete Confirmation Modal */}
         <ConfirmModal
           isOpen={!!deleteId}
           onClose={() => setDeleteId(null)}
-          onConfirm={handleConfirmDelete}
+          onConfirm={confirmDelete}
           title="Delete FAQ"
           message="Are you sure you want to delete this FAQ entry?"
         />
 
         {/* Add/Edit Modal */}
-        {isModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 dark:bg-black/75 backdrop-blur-xs animate-in fade-in">
-            <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto my-auto rounded-lg bg-white dark:bg-[#0B0D13] border border-slate-200 dark:border-[#1B202C] p-5 shadow-xl space-y-4 animate-in zoom-in-95 font-sans">
-              <Card.Header>
-                <Card.Title>{editingItem ? 'Edit FAQ' : 'Create New FAQ'}</Card.Title>
-                <button onClick={() => setIsModalOpen(false)} className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-white rounded-md hover:bg-slate-100 dark:hover:bg-[#121622] cursor-pointer">
-                  <X className="w-4 h-4" />
+        <CmsFormModal
+          isOpen={isModalOpen}
+          title={editingItem ? 'Edit FAQ' : 'Create New FAQ'}
+          onClose={() => setIsModalOpen(false)}
+          onSubmit={handleSave}
+          submitText="Save"
+          formError={formError}
+          isSubmitting={isSubmitting}
+          extraActions={
+            editingItem ? (
+              <Button
+                type="button"
+                variant="danger"
+                onClick={() => {
+                  const idToDelete = editingItem.id;
+                  setIsModalOpen(false);
+                  setDeleteId(idToDelete);
+                }}
+              >
+                Remove
+              </Button>
+            ) : null
+          }
+        >
+          <Input
+            label="Question"
+            required
+            value={formData.question}
+            onChange={(e) => setFormData({ ...formData, question: e.target.value })}
+            placeholder="e.g. Who is eligible to apply for incubation at NIT Patna?"
+          />
+
+          <div>
+            <div className="flex items-center justify-between mb-1 text-xs">
+              <label className="block text-slate-700 dark:text-slate-300 font-semibold">Category</label>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setShowAddCat((p) => !p)}
+                  className="text-[10px] text-[#1E40AF] dark:text-blue-400 hover:underline font-semibold"
+                >
+                  + Add Category
                 </button>
-              </Card.Header>
-
-              <form onSubmit={handleSave} className="space-y-3">
-                {formError && (
-                  <div className="p-2.5 rounded-md bg-rose-50 dark:bg-red-500/15 border border-rose-200 dark:border-red-500/35 text-rose-700 dark:text-red-300 text-xs font-medium">
-                    {formError}
-                  </div>
-                )}
-                <Input label="Question" required value={formData.question} onChange={(e) => setFormData({ ...formData, question: e.target.value })} placeholder="e.g. Who is eligible to apply for incubation at NIT Patna?" />
-
-                <div>
-                  <div className="flex items-center justify-between mb-1 text-xs">
-                    <label className="block text-slate-700 dark:text-slate-300 font-semibold">Category</label>
-                    {isSuperAdmin && (
-                      <button type="button" onClick={() => setShowAddCat((p) => !p)} className="text-[10px] text-[#1E40AF] dark:text-blue-400 hover:underline font-semibold">
-                        + Add Category
-                      </button>
-                    )}
-                  </div>
-                  {showAddCat ? (
-                    <div className="flex items-center gap-1">
-                      <Input value={newCatInput} onChange={(e) => setNewCatInput(e.target.value)} placeholder="New..." />
-                      <Button size="xs" onClick={handleAddCategory}>Save</Button>
-                    </div>
-                  ) : (
-                    <Select value={formData.category} onChange={(e) => setFormData({ ...formData, category: e.target.value })} options={categories} />
-                  )}
-                </div>
-
-                <RichTextEditor simple label="Answer" rows={4} required value={formData.answer} onChange={(e) => setFormData({ ...formData, answer: e.target.value })} placeholder="Write answer..." />
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-[#1B202C]">
-                  {editingItem ? (
-                    <Button
-                      type="button"
-                      variant="danger"
-                      onClick={() => {
-                        const idToDelete = editingItem.id;
-                        setIsModalOpen(false);
-                        setDeleteId(idToDelete);
-                      }}
-                    >
-                      Remove
-                    </Button>
-                  ) : (
-                    <div />
-                  )}
-                  <div className="flex items-center gap-2">
-                    <Button variant="outline" onClick={() => setIsModalOpen(false)}>Cancel</Button>
-                    <Button type="submit" variant="primary">Save</Button>
-                  </div>
-                </div>
-              </form>
+              )}
             </div>
+            {showAddCat ? (
+              <div className="flex items-center gap-1">
+                <Input value={newCatInput} onChange={(e) => setNewCatInput(e.target.value)} placeholder="New..." />
+                <Button size="xs" onClick={handleAddCategory}>Save</Button>
+              </div>
+            ) : (
+              <Select
+                value={formData.category}
+                onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                options={categories}
+              />
+            )}
           </div>
-        )}
+
+          <RichTextEditor
+            simple
+            label="Answer"
+            rows={4}
+            required
+            value={formData.answer}
+            onChange={(e) => setFormData({ ...formData, answer: e.target.value })}
+            placeholder="Write answer..."
+          />
+        </CmsFormModal>
       </div>
     </ProtectedRoute>
   );

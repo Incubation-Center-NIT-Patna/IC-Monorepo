@@ -44,11 +44,40 @@ export async function submitContactForm(formData) {
     return { success: false, errors };
   }
 
-  const accessKey = process.env.REACT_APP_WEB3FORMS_ACCESS_KEY;
-  
-  if (!accessKey) {
-    return { success: false, message: "Web3Forms access key is not configured." };
+  const apiBaseUrl = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/+$/, '');
+  if (!apiBaseUrl) {
+    return { success: false, message: 'API URL is not configured.' };
   }
-  
-  return { success: true, accessKey };
+
+  try {
+    const response = await fetch(`${apiBaseUrl}/public/queries`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        name,
+        email,
+        phone,
+        subject,
+        message,
+      }),
+    });
+
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.success) {
+      return {
+        success: false,
+        message: result.message || 'Failed to submit inquiry. Please try again.',
+      };
+    }
+
+    return { success: true, query: result.query };
+  } catch (err) {
+    return {
+      success: false,
+      message: err instanceof Error ? err.message : 'Unable to reach server. Please try again.',
+    };
+  }
 }

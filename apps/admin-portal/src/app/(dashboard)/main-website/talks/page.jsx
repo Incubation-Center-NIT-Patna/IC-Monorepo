@@ -1,29 +1,39 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
-import { ContentService } from '@/services/main-website/contentService';
+import React, { useState } from 'react';
 import { PERMISSIONS } from '@/constants/rbac';
 import ProtectedRoute from '@/components/auth/ProtectedRoute';
 import DataTable from '@/components/Common/DataTable';
 import ImageUploader from '@/components/Common/ImageUploader';
-import PageHeader from '@/components/common/PageHeader';
-import { Button, Input, RichTextEditor, Badge, Card, ConfirmModal } from '@/components/ui';
+import PageHeader from '@/components/Common/PageHeader';
+import Toast from '@/components/Common/Toast';
+import Modal from '@/components/Common/Modal';
+import CmsFormModal from '@/components/Common/CmsFormModal';
+import { Button, Input, RichTextEditor, SafeHtml, Badge, ConfirmModal } from '@/components/ui';
 import {
   Mic,
   Plus,
   Edit2,
   Trash2,
-  X,
   Quote,
 } from '@/components/icons';
+import { useCmsSection } from '@/hooks/useCmsSection';
 
 export default function TalksManagementPage() {
-  const [talks, setTalks] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const {
+    items: talks,
+    isLoading,
+    toast,
+    setToast,
+    deleteId,
+    setDeleteId,
+    saveItem,
+    confirmDelete,
+  } = useCmsSection('talks', { label: 'Talk' });
   const [formError, setFormError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
-  const [deleteId, setDeleteId] = useState(null);
   const [selectedTalk, setSelectedTalk] = useState(null);
 
   const [formData, setFormData] = useState({
@@ -32,22 +42,6 @@ export default function TalksManagementPage() {
     photo: '',
     content: '',
   });
-
-  const loadData = useCallback(async () => {
-    try {
-      setIsLoading(true);
-      const items = await ContentService.getItems('talks');
-      setTalks(items || []);
-    } catch (err) {
-      console.error('Failed to load talks:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
 
   const handleOpenAdd = () => {
     setEditingItem(null);
@@ -77,30 +71,22 @@ export default function TalksManagementPage() {
     e.preventDefault();
     if (!formData.name.trim()) return;
     setFormError('');
+    setIsSubmitting(true);
 
     try {
-      if (editingItem) {
-        await ContentService.updateItem('talks', editingItem.id, formData);
-      } else {
-        await ContentService.addItem('talks', formData);
-      }
-      await loadData();
+      await saveItem(editingItem?.id, formData);
       setIsModalOpen(false);
     } catch (err) {
-      setFormError(err?.response?.data?.error || err?.message || 'Failed to save talk.');
+      setFormError(err?.message || 'Failed to save talk.');
+    } finally {
+      setIsSubmitting(false);
     }
-  };
-
-  const handleConfirmDelete = async () => {
-    if (!deleteId) return;
-    await ContentService.deleteItem('talks', deleteId);
-    await loadData();
-    setDeleteId(null);
   };
 
   return (
     <ProtectedRoute requiredPermission={PERMISSIONS.MANAGE_TALKS}>
       <div className="space-y-5 animate-in fade-in duration-200">
+        <Toast toast={toast} onClose={() => setToast(null)} />
         {/* Page Header */}
         <PageHeader
           icon={Mic}
@@ -206,66 +192,49 @@ export default function TalksManagementPage() {
         />
 
         {/* Talk Detail Modal */}
-        {selectedTalk && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 dark:bg-black/75 backdrop-blur-xs animate-in fade-in">
-            <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto my-auto rounded-lg bg-white dark:bg-[#0B0D13] border border-slate-200 dark:border-[#1B202C] p-6 shadow-xl space-y-4 animate-in zoom-in-95 font-sans">
-              <div className="flex items-start justify-between pb-3 border-b border-slate-200 dark:border-[#1B202C]">
-                <div className="flex items-center gap-2">
-                  <span className="w-8 h-8 rounded-lg bg-amber-100 dark:bg-amber-500/18 text-amber-800 dark:text-amber-300 border border-transparent dark:border-amber-500/35 flex items-center justify-center font-bold">
-                    <Mic className="w-4 h-4" />
+        <Modal
+          isOpen={!!selectedTalk}
+          onClose={() => setSelectedTalk(null)}
+          title="Talk Details"
+          maxWidth="max-w-lg"
+        >
+          {selectedTalk && (
+            <div className="space-y-4">
+              <div className="flex items-center gap-4 bg-slate-50 dark:bg-[#07090E] p-3.5 rounded-lg border border-slate-200 dark:border-[#1B202C]">
+                {selectedTalk.photo || selectedTalk.image ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={selectedTalk.photo || selectedTalk.image}
+                    alt={selectedTalk.name}
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80';
+                    }}
+                    className="w-16 h-16 rounded-full object-cover border-2 border-amber-500/30 shrink-0 shadow-xs"
+                  />
+                ) : (
+                  <span className="w-16 h-16 rounded-full bg-amber-100 dark:bg-amber-500/18 text-amber-800 dark:text-amber-300 flex items-center justify-center font-bold text-2xl border border-amber-200 dark:border-amber-500/35 shrink-0">
+                    {selectedTalk.name[0]}
                   </span>
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900 dark:text-white">Talk Details</h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-300">Speaker Profile</p>
+                )}
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-lg font-bold text-slate-900 dark:text-white leading-snug">{selectedTalk.name}</h3>
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-200 mt-0.5">{selectedTalk.role}</p>
+                  <div className="mt-2">
+                    <Badge variant="amber">Speaker</Badge>
                   </div>
                 </div>
-                <button
-                  onClick={() => setSelectedTalk(null)}
-                  className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-white rounded-md hover:bg-slate-100 dark:hover:bg-[#121622] cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
               </div>
 
-              <div className="space-y-4">
-                <div className="flex items-center gap-4 bg-slate-50 dark:bg-[#07090E] p-3.5 rounded-lg border border-slate-200 dark:border-[#1B202C]">
-                  {selectedTalk.photo || selectedTalk.image ? (
-                    /* eslint-disable-next-line @next/next/no-img-element */
-                    <img
-                      src={selectedTalk.photo || selectedTalk.image}
-                      alt={selectedTalk.name}
-                      onError={(e) => {
-                        e.currentTarget.onerror = null;
-                        e.currentTarget.src = 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80';
-                      }}
-                      className="w-16 h-16 rounded-full object-cover border-2 border-amber-500/30 shrink-0 shadow-xs"
-                    />
-                  ) : (
-                    <span className="w-16 h-16 rounded-full bg-amber-100 dark:bg-amber-500/18 text-amber-800 dark:text-amber-300 flex items-center justify-center font-bold text-2xl border border-amber-200 dark:border-amber-500/35 shrink-0">
-                      {selectedTalk.name[0]}
-                    </span>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <h3 className="text-lg font-bold text-slate-900 dark:text-white leading-snug">{selectedTalk.name}</h3>
-                    <p className="text-xs font-semibold text-slate-700 dark:text-slate-200 mt-0.5">{selectedTalk.role}</p>
-                    <div className="mt-2">
-                      <Badge variant="amber">Speaker</Badge>
-                    </div>
-                  </div>
+              <div className="bg-amber-50/60 dark:bg-amber-500/15 rounded-lg p-4 text-xs text-slate-800 dark:text-white leading-relaxed border border-amber-200/70 dark:border-amber-500/35 space-y-2">
+                <div className="flex items-center gap-1.5 font-bold text-amber-900 dark:text-amber-300 text-xs">
+                  <Quote className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span>Summary</span>
                 </div>
-
-                <div className="bg-amber-50/60 dark:bg-amber-500/15 rounded-lg p-4 text-xs text-slate-800 dark:text-white leading-relaxed border border-amber-200/70 dark:border-amber-500/35 space-y-2">
-                  <div className="flex items-center gap-1.5 font-bold text-amber-900 dark:text-amber-300 text-xs">
-                    <Quote className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                    <span>Summary</span>
-                  </div>
-                  <div
-                    dangerouslySetInnerHTML={{
-                      __html: selectedTalk.content || selectedTalk.description || '<p className="italic text-slate-400">No detailed content written.</p>',
-                    }}
-                    className="prose prose-xs dark:prose-invert max-w-none text-slate-800 dark:text-slate-200 leading-relaxed"
-                  />
-                </div>
+                <SafeHtml
+                  html={selectedTalk.content || selectedTalk.description || '<p class="italic text-slate-400">No detailed content written.</p>'}
+                  className="prose prose-xs dark:prose-invert max-w-none text-slate-800 dark:text-slate-200 leading-relaxed"
+                />
               </div>
 
               <div className="pt-3 border-t border-slate-200 dark:border-[#1B202C] flex items-center justify-between">
@@ -285,94 +254,77 @@ export default function TalksManagementPage() {
                 </Button>
               </div>
             </div>
-          </div>
-        )}
+          )}
+        </Modal>
 
         {/* Delete Confirmation Modal */}
         <ConfirmModal
           isOpen={!!deleteId}
           onClose={() => setDeleteId(null)}
-          onConfirm={handleConfirmDelete}
+          onConfirm={confirmDelete}
           title="Delete Speaker Talk"
           message="Are you sure you want to remove this talk entry from the portal?"
         />
 
         {/* Add/Edit Modal */}
-        {isModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 dark:bg-black/75 backdrop-blur-xs animate-in fade-in">
-            <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto my-auto rounded-lg bg-white dark:bg-[#0B0D13] border border-slate-200 dark:border-[#1B202C] p-5 shadow-xl space-y-4 animate-in zoom-in-95 font-sans">
-              <Card.Header>
-                <Card.Title>{editingItem ? 'Edit Talk' : 'Create New Talk'}</Card.Title>
-                <button onClick={() => setIsModalOpen(false)} className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-white rounded-md hover:bg-slate-100 dark:hover:bg-[#121622] cursor-pointer">
-                  <X className="w-4 h-4" />
-                </button>
-              </Card.Header>
-
-              <form onSubmit={handleSave} className="space-y-3">
-                {formError && (
-                  <div className="p-2.5 rounded-md bg-rose-50 dark:bg-red-500/15 border border-rose-200 dark:border-red-500/35 text-rose-700 dark:text-red-300 text-xs font-medium">
-                    {formError}
-                  </div>
-                )}
-                <div className="grid grid-cols-2 gap-3">
-                  <Input
-                    label="Speaker Name"
-                    required
-                    value={formData.name}
-                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                    placeholder="e.g. Antesh Anand"
-                  />
-                  <Input
-                    label="Role / Designation"
-                    required
-                    value={formData.role}
-                    onChange={(e) => setFormData({ ...formData, role: e.target.value })}
-                    placeholder="e.g. Founder, Brand Medix"
-                  />
-                </div>
-
-                <ImageUploader
-                  label="Speaker Photo"
-                  value={formData.photo}
-                  onChange={(url) => setFormData({ ...formData, photo: url })}
-                  placeholder="Upload photo or paste URL"
-                />
-
-                <RichTextEditor
-                  simple
-                  label="Summary"
-                  rows={4}
-                  required
-                  value={formData.content}
-                  onChange={(e) => setFormData({ ...formData, content: e.target.value })}
-                  placeholder="Write talk summary..."
-                />
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-[#1B202C]">
-                  {editingItem ? (
-                    <Button
-                      type="button"
-                      variant="danger"
-                      onClick={() => {
-                        const idToDelete = editingItem.id;
-                        setIsModalOpen(false);
-                        setDeleteId(idToDelete);
-                      }}
-                    >
-                      Remove
-                    </Button>
-                  ) : (
-                    <div />
-                  )}
-                  <div className="flex items-center gap-2">
-                    <Button variant="outline" onClick={() => setIsModalOpen(false)}>Cancel</Button>
-                    <Button type="submit" variant="primary">Save</Button>
-                  </div>
-                </div>
-              </form>
-            </div>
+        <CmsFormModal
+          isOpen={isModalOpen}
+          title={editingItem ? 'Edit Talk' : 'Create New Talk'}
+          onClose={() => setIsModalOpen(false)}
+          onSubmit={handleSave}
+          submitText="Save"
+          formError={formError}
+          isSubmitting={isSubmitting}
+          extraActions={
+            editingItem ? (
+              <Button
+                type="button"
+                variant="danger"
+                onClick={() => {
+                  const idToDelete = editingItem.id;
+                  setIsModalOpen(false);
+                  setDeleteId(idToDelete);
+                }}
+              >
+                Remove
+              </Button>
+            ) : null
+          }
+        >
+          <div className="grid grid-cols-2 gap-3">
+            <Input
+              label="Speaker Name"
+              required
+              value={formData.name}
+              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+              placeholder="e.g. Antesh Anand"
+            />
+            <Input
+              label="Role / Designation"
+              required
+              value={formData.role}
+              onChange={(e) => setFormData({ ...formData, role: e.target.value })}
+              placeholder="e.g. Founder, Brand Medix"
+            />
           </div>
-        )}
+
+          <ImageUploader
+            label="Speaker Photo"
+            value={formData.photo}
+            onChange={(url) => setFormData({ ...formData, photo: url })}
+            placeholder="Upload photo or paste URL"
+          />
+
+          <RichTextEditor
+            simple
+            label="Summary"
+            rows={4}
+            required
+            value={formData.content}
+            onChange={(e) => setFormData({ ...formData, content: e.target.value })}
+            placeholder="Write talk summary..."
+          />
+        </CmsFormModal>
       </div>
     </ProtectedRoute>
   );

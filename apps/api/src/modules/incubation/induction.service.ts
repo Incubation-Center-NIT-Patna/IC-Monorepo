@@ -1,7 +1,47 @@
 import { prisma } from "@repo/database";
-import type { Prisma } from "@repo/database";
+import type { Prisma, ApplicationStatus } from "@repo/database";
+import { resolveUserRole } from "../../middleware/activity-logger";
 
 export class InductionService {
+  private async recordActivity(
+    params: {
+      actorId: string;
+      actorName?: string | null;
+      action: string;
+      category: string;
+      type: string;
+      status?: string;
+      details?: Prisma.InputJsonValue;
+    },
+    db: Prisma.TransactionClient | typeof prisma = prisma,
+  ) {
+    const [userRole, userRecord] = await Promise.all([
+      resolveUserRole(params.actorId, db),
+      params.actorName
+        ? Promise.resolve(null)
+        : db.user.findUnique({
+            where: { id: params.actorId },
+            select: { name: true, email: true },
+          }),
+    ]);
+
+    const userName =
+      params.actorName || userRecord?.name || userRecord?.email || "Administrator";
+
+    await db.systemActivityLog.create({
+      data: {
+        userId: params.actorId,
+        userName,
+        userRole,
+        action: params.action,
+        category: params.category,
+        type: params.type,
+        status: params.status || "Completed",
+        ...(params.details !== undefined ? { details: params.details } : {}),
+        timestamp: new Date(),
+      },
+    });
+  }
   /**
    * Get induction dashboard summary statistics
    */
@@ -306,7 +346,10 @@ export class InductionService {
   ) {
     const existing = await prisma.application.findUnique({
       where: { id },
-      include: { student: { select: { name: true } } },
+      include: {
+        student: { select: { name: true } },
+        candidate: { select: { name: true } },
+      },
     });
 
     if (!existing) return null;
@@ -317,18 +360,19 @@ export class InductionService {
     });
 
     if (actorId) {
-      await prisma.inductionAuditLog.create({
-        data: {
-          userId: actorId,
-          action: "APPLICATION_STATUS_UPDATE",
-          targetType: "APPLICATION",
-          targetId: id,
-          details: {
-            previousStatus: existing.currentStatus,
-            newStatus: status,
-            candidateName: existing.student?.name || (existing as any).candidate?.name,
-            notes: notes || null,
-          },
+      const candidateName = existing.student?.name || existing.candidate?.name || "Candidate";
+      await this.recordActivity({
+        actorId,
+        action: `Updated application status for ${candidateName} to ${status}`,
+        category: "Induction",
+        type: "APPLICATION_STATUS_UPDATE",
+        status: "Completed",
+        details: {
+          applicationId: id,
+          previousStatus: existing.currentStatus,
+          newStatus: status,
+          candidateName,
+          notes: notes || null,
         },
       });
     }
@@ -373,18 +417,25 @@ export class InductionService {
       throw new Error("Candidate has no valid email address.");
     }
 
-    // Verify candidate does not already have a linked user account
-    if (app.candidate?.linkedUserId) {
-      throw new Error("Candidate is already linked to an existing system User account.");
-    }
-
-    // Check if user with this email already exists
-    const existingUser = await prisma.user.findFirst({
-      where: { email: { equals: candidateEmail, mode: "insensitive" } },
-    });
-
     return await prisma.$transaction(async (tx) => {
-      let targetUser = existingUser;
+      // Check if user with this email already exists inside the transaction
+      let targetUser = await tx.user.findFirst({
+        where: { email: { equals: candidateEmail, mode: "insensitive" } },
+      });
+
+      if (targetUser && app.teamId) {
+        const otherMembership = await tx.teamMember.findFirst({
+          where: { userId: targetUser.id, teamId: { not: app.teamId } },
+          include: { team: { select: { name: true } } },
+        });
+        if (otherMembership) {
+          const err: any = new Error(
+            `User "${targetUser.email}" is already a member of team "${otherMembership.team.name}". Remove or transfer them explicitly before linking to this team.`,
+          );
+          err.statusCode = 409;
+          throw err;
+        }
+      }
 
       if (!targetUser) {
         // Create the new User
@@ -423,16 +474,23 @@ export class InductionService {
         });
       }
 
-      // Link Candidate to User
+      // Atomically link Candidate to User only if linkedUserId is still null
       if (app.candidate) {
-        await tx.candidate.update({
-          where: { id: app.candidate.id },
+        const linkResult = await tx.candidate.updateMany({
+          where: { id: app.candidate.id, linkedUserId: null },
           data: {
             linkedUserId: targetUser.id,
             userCreatedById: actor.id,
             userCreatedAt: new Date(),
           },
         });
+        if (linkResult.count === 0) {
+          const err: any = new Error(
+            "Candidate is already linked to an existing system User account.",
+          );
+          err.statusCode = 409;
+          throw err;
+        }
       }
 
       // Also ensure application links to User
@@ -452,18 +510,17 @@ export class InductionService {
         });
       }
 
-      // Log to SystemActivityLog
-      await tx.systemActivityLog.create({
-        data: {
-          userId: actor.id,
-          userName: actor.name || "Admin",
-          userRole: actor.role || "Admin",
+      await this.recordActivity(
+        {
+          actorId: actor.id,
+          actorName: actor.name,
           action: `Created system User account for selected candidate: ${candidateName} (${candidateEmail})`,
           category: "Induction",
           type: "user-action",
           status: "Completed",
         },
-      });
+        tx,
+      );
 
       return targetUser;
     });
@@ -565,7 +622,10 @@ export class InductionService {
     const [application, round, interviewer] = await Promise.all([
       prisma.application.findUnique({
         where: { id: applicationId },
-        include: { student: { select: { name: true } } },
+        include: {
+          student: { select: { name: true } },
+          candidate: { select: { name: true } },
+        },
       }),
       prisma.interviewRound.findUnique({ where: { id: roundId } }),
       prisma.user.findUnique({ where: { id: interviewerId } }),
@@ -589,18 +649,17 @@ export class InductionService {
       },
     });
 
-    await prisma.inductionAuditLog.create({
-      data: {
-        userId: actorId,
-        action: "INTERVIEWER_ASSIGNED",
-        targetType: "INTERVIEW",
-        targetId: interview.id,
-        details: {
-          applicationId,
-          candidateName: (application as any).candidate?.name || application.student?.name || "Candidate",
-          roundName: round.roundName,
-          interviewerName: interviewer.name,
-        },
+    await this.recordActivity({
+      actorId,
+      action: `Assigned ${interviewer.name || interviewer.email} to ${round.roundName} for ${application.candidate?.name || application.student?.name || "Candidate"}`,
+      category: "Evaluation",
+      type: "INTERVIEWER_ASSIGNED",
+      details: {
+        interviewId: interview.id,
+        applicationId,
+        candidateName: application.candidate?.name || application.student?.name || "Candidate",
+        roundName: round.roundName,
+        interviewerName: interviewer.name,
       },
     });
 
@@ -627,7 +686,10 @@ export class InductionService {
       where: { id: interviewId },
       include: {
         application: {
-          include: { student: { select: { name: true } } },
+          include: {
+            student: { select: { name: true } },
+            candidate: { select: { name: true } },
+          },
         },
         round: true,
       },
@@ -647,59 +709,32 @@ export class InductionService {
         },
       });
 
-      // 2. Upsert parameter evaluations
+      // 2. Upsert parameter evaluations (reject unknown parameterIds)
       const evaluationResults = [];
-      const paramNameMap: Record<string, string> = {
-        tech: "Technical & Domain Depth",
-        prob: "Problem Solving & Logic",
-        comm: "Communication & Articulation",
-        team: "Teamwork & Collaboration",
-        lead: "Initiative & Leadership",
-      };
 
       for (const item of scores) {
-        let parameterId = item.parameterId;
-
-        // Verify that parameterId exists in EvaluationParameter
-        let param = await tx.evaluationParameter.findUnique({
-          where: { id: parameterId },
+        const param = await tx.evaluationParameter.findFirst({
+          where: {
+            id: item.parameterId,
+            roundId: interview.roundId,
+          },
         });
 
         if (!param) {
-          const resolvedName = paramNameMap[parameterId] || parameterId;
-
-          // Check if an existing parameter for this round matches by name
-          param = await tx.evaluationParameter.findFirst({
-            where: {
-              roundId: interview.roundId,
-              parameterName: { equals: resolvedName, mode: "insensitive" },
-            },
-          });
-
-          if (!param) {
-            // Create parameter for this round to satisfy foreign key integrity
-            param = await tx.evaluationParameter.create({
-              data: {
-                roundId: interview.roundId,
-                parameterName: resolvedName,
-                weighttage: 20,
-              },
-            });
-          }
-          parameterId = param.id;
+          throw new Error(`Unknown evaluation parameter: ${item.parameterId}`);
         }
 
         const evalRecord = await tx.interviewEvaluation.upsert({
           where: {
             interviewId_parameterId: {
               interviewId,
-              parameterId,
+              parameterId: param.id,
             },
           },
           update: { rawScore: item.rawScore },
           create: {
             interviewId,
-            parameterId,
+            parameterId: param.id,
             rawScore: item.rawScore,
           },
           include: { parameter: true },
@@ -707,7 +742,20 @@ export class InductionService {
         evaluationResults.push(evalRecord);
       }
 
-      // 3. Compute weighted aggregate score
+      // 3. Compute weighted aggregate score using configured scoring_scale
+      const scoringSetting = await tx.systemSetting.findUnique({
+        where: { key: "scoring_scale" },
+        select: { value: true },
+      });
+      const scaleVal = (scoringSetting?.value as Record<string, any>) || {};
+      const maxScore = Number(scaleVal.maxScore) > 0 ? Number(scaleVal.maxScore) : 5;
+      const selectionThreshold = Number.isFinite(Number(scaleVal.selectionThreshold))
+        ? Number(scaleVal.selectionThreshold)
+        : 80;
+      const shortlistThreshold = Number.isFinite(Number(scaleVal.shortlistThreshold))
+        ? Number(scaleVal.shortlistThreshold)
+        : 60;
+
       let weightedSum = 0;
       let totalWeight = 0;
       evaluationResults.forEach((er) => {
@@ -716,11 +764,17 @@ export class InductionService {
         totalWeight += weight;
       });
       const avgScore = totalWeight > 0 ? weightedSum / totalWeight : 0;
-      const percentageScore = Math.round((avgScore / 5.0) * 100);
+      const percentageScore = Math.round((avgScore / maxScore) * 100);
 
       // 4. If finalized, automatically update Application status
+      let nextStatus: ApplicationStatus | undefined;
       if (isFinal) {
-        const nextStatus = percentageScore >= 80 ? "ACCEPTED" : "SHORTLISTED";
+        nextStatus =
+          percentageScore >= selectionThreshold
+            ? "ACCEPTED"
+            : percentageScore >= shortlistThreshold
+              ? "SHORTLISTED"
+              : "REJECTED";
         await tx.application.update({
           where: { id: interview.applicationId },
           data: { currentStatus: nextStatus },
@@ -728,27 +782,37 @@ export class InductionService {
       }
 
       // 5. Append audit log
-      await tx.inductionAuditLog.create({
-        data: {
-          userId: actorId,
-          action: isFinal ? "EVALUATION_SUBMITTED" : "EVALUATION_DRAFT_SAVED",
-          targetType: "INTERVIEW",
-          targetId: interviewId,
+      const candidateName =
+        interview.application.candidate?.name ||
+        interview.application.student?.name ||
+        "Candidate";
+      await this.recordActivity(
+        {
+          actorId,
+          action: isFinal
+            ? `Submitted evaluation for ${candidateName} (${percentageScore}/100)`
+            : `Saved evaluation draft for ${candidateName} (${percentageScore}/100)`,
+          category: "Evaluation",
+          type: isFinal ? "EVALUATION_SUBMITTED" : "EVALUATION_DRAFT_SAVED",
+          status: isFinal ? "Completed" : "Saved",
           details: {
-            candidateName: (interview.application as any).candidate?.name || interview.application.student?.name || "Candidate",
+            interviewId,
+            candidateName,
             roundName: interview.round.roundName,
             aggregatePercentage: percentageScore,
             isFinal,
             recommendation: recommendation || null,
           },
         },
-      });
+        tx,
+      );
 
       return {
         interview: updatedInterview,
         evaluations: evaluationResults,
         aggregateScore: avgScore.toFixed(2),
         percentageScore,
+        ...(nextStatus ? { status: nextStatus } : {}),
       };
     });
 
@@ -813,14 +877,12 @@ export class InductionService {
       },
     });
 
-    await prisma.inductionAuditLog.create({
-      data: {
-        userId: actorId,
-        action: "ROUND_CREATED",
-        targetType: "INTERVIEW_ROUND",
-        targetId: round.id,
-        details: { teamId, roundName: data.roundName, roundNumber: data.roundNumber },
-      },
+    await this.recordActivity({
+      actorId,
+      action: `Created interview round "${data.roundName}"`,
+      category: "Induction",
+      type: "ROUND_CREATED",
+      details: { roundId: round.id, teamId, roundName: data.roundName, roundNumber: data.roundNumber },
     });
 
     return round;
@@ -839,14 +901,12 @@ export class InductionService {
       data,
     });
 
-    await prisma.inductionAuditLog.create({
-      data: {
-        userId: actorId,
-        action: "ROUND_UPDATED",
-        targetType: "INTERVIEW_ROUND",
-        targetId: round.id,
-        details: data,
-      },
+    await this.recordActivity({
+      actorId,
+      action: `Updated interview round "${round.roundName}"`,
+      category: "Induction",
+      type: "ROUND_UPDATED",
+      details: { roundId: round.id, ...data },
     });
 
     return round;
@@ -861,14 +921,12 @@ export class InductionService {
       data: { active: false },
     });
 
-    await prisma.inductionAuditLog.create({
-      data: {
-        userId: actorId,
-        action: "ROUND_DEACTIVATED",
-        targetType: "INTERVIEW_ROUND",
-        targetId: round.id,
-        details: { roundName: round.roundName },
-      },
+    await this.recordActivity({
+      actorId,
+      action: `Deactivated interview round "${round.roundName}"`,
+      category: "Induction",
+      type: "ROUND_DEACTIVATED",
+      details: { roundId: round.id, roundName: round.roundName },
     });
 
     return round;
@@ -879,27 +937,40 @@ export class InductionService {
    */
   async saveParameters(
     roundId: string,
-    parameters: Array<{ id?: string; parameterName: string; weighttage: number }>,
+    parameters: Array<{ id?: string; name: string; weight: number }>,
     actorId: string,
   ) {
     const round = await prisma.interviewRound.findUnique({ where: { id: roundId } });
     if (!round) throw new Error("Round not found");
 
+    const totalWeight = parameters.reduce((sum, p) => sum + p.weight, 0);
+    if (totalWeight !== 100) {
+      throw new Error(`Parameter weights must sum to 100 (got ${totalWeight}).`);
+    }
+
     const results = await prisma.$transaction(async (tx) => {
+      const keptIds = parameters.map((p) => p.id).filter((id): id is string => Boolean(id));
+      await tx.evaluationParameter.deleteMany({
+        where: {
+          roundId,
+          ...(keptIds.length > 0 ? { id: { notIn: keptIds } } : {}),
+        },
+      });
+
       const savedParams = [];
       for (const param of parameters) {
         if (param.id) {
           const updated = await tx.evaluationParameter.upsert({
             where: { id: param.id },
             update: {
-              parameterName: param.parameterName,
-              weighttage: param.weighttage,
+              parameterName: param.name,
+              weighttage: param.weight,
             },
             create: {
               id: param.id,
               roundId,
-              parameterName: param.parameterName,
-              weighttage: param.weighttage,
+              parameterName: param.name,
+              weighttage: param.weight,
             },
           });
           savedParams.push(updated);
@@ -907,25 +978,30 @@ export class InductionService {
           const created = await tx.evaluationParameter.create({
             data: {
               roundId,
-              parameterName: param.parameterName,
-              weighttage: param.weighttage,
+              parameterName: param.name,
+              weighttage: param.weight,
             },
           });
           savedParams.push(created);
         }
       }
 
-      await tx.inductionAuditLog.create({
-        data: {
-          userId: actorId,
-          action: "PARAMETERS_CONFIGURED",
-          targetType: "INTERVIEW_ROUND",
-          targetId: roundId,
-          details: { roundName: round.roundName, parameterCount: savedParams.length },
+      await this.recordActivity(
+        {
+          actorId,
+          action: `Configured ${savedParams.length} evaluation parameter(s) for "${round.roundName}"`,
+          category: "Induction",
+          type: "PARAMETERS_CONFIGURED",
+          details: { roundId, roundName: round.roundName, parameterCount: savedParams.length },
         },
-      });
+        tx,
+      );
 
-      return savedParams;
+      return savedParams.map((p) => ({
+        id: p.id,
+        name: p.parameterName,
+        weight: p.weighttage,
+      }));
     });
 
     return results;
@@ -939,21 +1015,19 @@ export class InductionService {
       where: { id: parameterId },
     });
 
-    await prisma.inductionAuditLog.create({
-      data: {
-        userId: actorId,
-        action: "PARAMETER_DELETED",
-        targetType: "EVALUATION_PARAMETER",
-        targetId: parameterId,
-        details: { parameterName: param.parameterName },
-      },
+    await this.recordActivity({
+      actorId,
+      action: `Deleted evaluation parameter "${param.parameterName}"`,
+      category: "Induction",
+      type: "PARAMETER_DELETED",
+      details: { parameterId, parameterName: param.parameterName },
     });
 
     return param;
   }
 
   /**
-   * List persistent induction activity logs
+   * List persistent induction activity logs from the unified SystemActivityLog trail
    */
   async listActivityLogs(params: {
     page?: number;
@@ -964,42 +1038,43 @@ export class InductionService {
     const limit = params.limit || 50;
     const skip = (page - 1) * limit;
 
-    const where: Prisma.InductionAuditLogWhereInput = {};
+    const where: Prisma.SystemActivityLogWhereInput = {
+      category: { in: ["Induction", "Evaluation"] },
+    };
     if (params.action) {
-      where.action = params.action;
+      where.type = params.action;
     }
 
     const [logs, total] = await Promise.all([
-      prisma.inductionAuditLog.findMany({
+      prisma.systemActivityLog.findMany({
         where,
         skip,
         take: limit,
         orderBy: { timestamp: "desc" },
-        include: {
-          user: {
-            select: { id: true, name: true, email: true },
-          },
+        select: {
+          id: true,
+          userName: true,
+          userRole: true,
+          action: true,
+          category: true,
+          type: true,
+          status: true,
+          details: true,
+          timestamp: true,
         },
       }),
-      prisma.inductionAuditLog.count({ where }),
+      prisma.systemActivityLog.count({ where }),
     ]);
 
     const formatted = logs.map((log) => ({
       id: log.id,
-      user: log.user.name || log.user.email || "Admin",
-      role: "Staff",
-      action: log.action.replace(/_/g, " ").toLowerCase(),
-      category:
-        log.targetType === "APPLICATION"
-          ? "Evaluation"
-          : log.targetType === "INTERVIEW"
-          ? "Evaluation"
-          : log.targetType === "INTERVIEW_ROUND"
-          ? "Settings"
-          : "General",
-      type: log.action,
+      user: log.userName,
+      role: log.userRole,
+      action: log.action,
+      category: log.category,
+      type: log.type,
       timestamp: log.timestamp.toISOString(),
-      status: "Completed",
+      status: log.status,
       details: log.details,
     }));
 
@@ -1066,14 +1141,12 @@ export class InductionService {
       },
     });
 
-    await prisma.inductionAuditLog.create({
-      data: {
-        userId: actorId,
-        action: "INDUCTION_ACCOUNT_CREATED",
-        targetType: "INDUCTION_ACCOUNT",
-        targetId: account.id,
-        details: { targetUserName: existingUser.name, accountType: type },
-      },
+    await this.recordActivity({
+      actorId,
+      action: `Created ${type} induction account for ${existingUser.name || existingUser.email}`,
+      category: "Induction",
+      type: "INDUCTION_ACCOUNT_CREATED",
+      details: { accountId: account.id, targetUserName: existingUser.name, accountType: type },
     });
 
     return account;
@@ -1101,14 +1174,12 @@ export class InductionService {
       },
     });
 
-    await prisma.inductionAuditLog.create({
-      data: {
-        userId: actorId,
-        action: "INDUCTION_ACCOUNT_UPDATED",
-        targetType: "INDUCTION_ACCOUNT",
-        targetId: id,
-        details: data,
-      },
+    await this.recordActivity({
+      actorId,
+      action: `Updated induction account ${id}`,
+      category: "Induction",
+      type: "INDUCTION_ACCOUNT_UPDATED",
+      details: { accountId: id, ...data },
     });
 
     return updated;

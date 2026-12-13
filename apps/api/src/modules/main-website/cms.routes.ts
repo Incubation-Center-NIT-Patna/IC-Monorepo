@@ -1,7 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
-import { CmsPermissions } from "@repo/rbac";
 import { requireAuth } from "../../middleware/auth";
-import { authorize } from "../../middleware/rbac";
 import { permissionService } from "../../rbac";
 import { hasAnyTeamPermission } from "../../middleware/team-rbac";
 import { cmsService } from "./cms.service";
@@ -59,7 +57,22 @@ export const cmsRoutes: FastifyPluginAsync = async (app) => {
       const user = (request as any).user;
       const auth = await permissionService.getAuthorizationContext(user.id);
       if (!auth.isSuperAdmin && auth.permissions.length === 0) {
-        return reply.status(403).send({ error: "Forbidden: Insufficient permissions" });
+        const cmsResources = [
+          "cms_gallery",
+          "cms_notices",
+          "cms_events",
+          "cms_incubations",
+          "cms_talks",
+          "cms_faqs",
+          "cms_queries",
+          "cms_team",
+        ];
+        const teamChecks = await Promise.all(
+          cmsResources.map((res) => hasAnyTeamPermission(user.id, res, "view")),
+        );
+        if (!teamChecks.some(Boolean)) {
+          return reply.status(403).send({ error: "Forbidden: Insufficient permissions" });
+        }
       }
       const stats = await cmsService.getStats();
       return reply.send(stats);

@@ -1,12 +1,11 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
-import { ROLE_LABELS, ROLE_COLORS, ROLES } from '@/constants/rbac';
+import { ROLE_LABELS, ROLES, IGNORED_RESOURCE_KEYS, RESOURCE_LABELS } from '@/constants/rbac';
 import Toast from '@/components/Common/Toast';
 import ProfileImageUploadModal from '@/components/Common/ProfileImageUploadModal';
-import PageHeader from '@/components/common/PageHeader';
+import PageHeader from '@/components/Common/PageHeader';
 import { Button, Input, Textarea, Badge, Card } from '@/components/ui';
 import {
   User,
@@ -22,39 +21,7 @@ import {
   Camera,
 } from '@/components/icons';
 
-const IGNORED_PROFILE_RESOURCES = new Set([
-  'cms_team',
-  'documents',
-  'team',
-  'teams',
-  'user',
-  'users',
-  'role',
-  'roles',
-  'settings',
-  'activity_log',
-  'cms',
-]);
-
-const RESOURCE_LABELS = {
-  cms_gallery: 'Gallery',
-  cms_notices: 'Notices',
-  cms_incubations: 'Incubation',
-  cms_events: 'Events',
-  cms_talks: 'Entrepreneurship Talks',
-  cms_faqs: 'FAQs',
-  cms_queries: 'Inquiries',
-  induction: 'Induction',
-  induction_application: 'Induction',
-  induction_evaluation: 'Induction',
-  induction_interview: 'Induction',
-  induction_settings: 'Induction',
-  induction_account: 'Induction',
-  analytics: 'Activity Logs',
-};
-
 export default function MyProfilePage() {
-  const router = useRouter();
   const { currentUser, permissions, isSuperAdmin, updateProfile, logout } = useAuth();
   const [isEditing, setIsEditing] = useState(false);
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
@@ -66,19 +33,14 @@ export default function MyProfilePage() {
     post: currentUser?.post || '',
     department: currentUser?.department || '',
     avatar: currentUser?.avatar || '',
-    bio:
-      currentUser?.bio ||
-      'Dedicated innovator and incubation team member contributing to technological entrepreneurship and ecosystem growth at NIT Patna.',
-    linkedin: currentUser?.linkedin || 'https://linkedin.com/in/',
-    github: currentUser?.github || 'https://github.com/',
-    instagram: currentUser?.instagram || 'https://instagram.com/',
+    bio: currentUser?.bio || '',
+    linkedin: currentUser?.linkedin || '',
+    github: currentUser?.github || '',
+    instagram: currentUser?.instagram || '',
   });
-
-  const roleStyle = ROLE_COLORS[currentUser?.role] || ROLE_COLORS.member;
 
   const handleLogout = () => {
     logout();
-    router.push('/login');
   };
 
   const handleStartEdit = () => {
@@ -88,12 +50,10 @@ export default function MyProfilePage() {
       post: currentUser?.post || '',
       department: currentUser?.department || '',
       avatar: currentUser?.avatar || '',
-      bio:
-        currentUser?.bio ||
-        'Dedicated innovator and incubation team member contributing to technological entrepreneurship and ecosystem growth at NIT Patna.',
-      linkedin: currentUser?.linkedin || 'https://linkedin.com/in/',
-      github: currentUser?.github || 'https://github.com/',
-      instagram: currentUser?.instagram || 'https://instagram.com/',
+      bio: currentUser?.bio || '',
+      linkedin: currentUser?.linkedin || '',
+      github: currentUser?.github || '',
+      instagram: currentUser?.instagram || '',
     });
     setIsEditing(true);
   };
@@ -105,10 +65,25 @@ export default function MyProfilePage() {
       return;
     }
 
-    try {
-      await updateProfile(formData);
+    const editableFields = ['name', 'bio', 'linkedin', 'github', 'instagram'];
+    const changedFields = {};
+    for (const field of editableFields) {
+      const nextVal = formData[field] ?? '';
+      const prevVal = currentUser?.[field] || '';
+      if (nextVal !== prevVal) {
+        changedFields[field] = nextVal;
+      }
+    }
+
+    if (Object.keys(changedFields).length === 0) {
       setIsEditing(false);
-      setToast({ message: 'Profile updated in PostgreSQL successfully!', type: 'success' });
+      return;
+    }
+
+    try {
+      await updateProfile(changedFields);
+      setIsEditing(false);
+      setToast({ message: 'Profile updated successfully!', type: 'success' });
     } catch (err) {
       setToast({ message: err.message || 'Failed to update profile.', type: 'error' });
     }
@@ -116,9 +91,9 @@ export default function MyProfilePage() {
 
   const handleAvatarSave = async (newAvatarUrl) => {
     try {
-      await updateProfile({ ...currentUser, avatar: newAvatarUrl });
+      await updateProfile({ avatar: newAvatarUrl });
       setFormData((prev) => ({ ...prev, avatar: newAvatarUrl }));
-      setToast({ message: 'Profile photo updated in PostgreSQL successfully!', type: 'success' });
+      setToast({ message: 'Profile photo updated successfully!', type: 'success' });
     } catch (err) {
       setToast({ message: err.message || 'Failed to update photo.', type: 'error' });
     }
@@ -210,7 +185,7 @@ export default function MyProfilePage() {
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 pt-1.5">
                 {currentUser.teams.map((team) => (
                   <Badge key={team.id} variant="purple" size="xs">
-                    {team.name === 'Executive & Global Leadership' ? 'Executive' : team.name}
+                    {team.name}
                   </Badge>
                 ))}
               </div>
@@ -253,9 +228,7 @@ export default function MyProfilePage() {
               <span className="text-slate-500 dark:text-slate-400 shrink-0">Team</span>
               <span className="font-semibold text-slate-900 dark:text-white text-right truncate">
                 {Array.isArray(currentUser?.teams) && currentUser.teams.length > 0
-                  ? currentUser.teams
-                      .map((t) => (t.name === 'Executive & Global Leadership' ? 'Executive' : t.name))
-                      .join(', ')
+                  ? currentUser.teams.map((t) => t.name).join(', ')
                   : 'Not assigned'}
               </span>
             </div>
@@ -345,7 +318,7 @@ export default function MyProfilePage() {
               new Set(
                 (permissions || [])
                   .map((p) => (typeof p === 'string' ? p.split(':')[0] : p?.resource || p?.key?.split(':')[0]))
-                  .filter((res) => Boolean(res) && !IGNORED_PROFILE_RESOURCES.has(res))
+                  .filter((res) => Boolean(res) && !IGNORED_RESOURCE_KEYS.has(res))
                   .map((res) => RESOURCE_LABELS[res] || res.replace(/^cms_/, '').replace(/_/g, ' '))
               )
             );
@@ -429,9 +402,7 @@ export default function MyProfilePage() {
                   disabled
                   value={
                     Array.isArray(currentUser?.teams) && currentUser.teams.length > 0
-                      ? currentUser.teams
-                          .map((t) => (t.name === 'Executive & Global Leadership' ? 'Executive' : t.name))
-                          .join(', ')
+                      ? currentUser.teams.map((t) => t.name).join(', ')
                       : 'Not assigned'
                   }
                 />

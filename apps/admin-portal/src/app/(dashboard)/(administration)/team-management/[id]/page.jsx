@@ -2,12 +2,14 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { PERMISSIONS, getDesignationRank } from '@/constants/rbac';
+import { PERMISSIONS, sectionBadge, IGNORED_RESOURCE_KEYS, RESOURCE_LABELS } from '@/constants/rbac';
+import { POSITION_PRESETS, getPositionRank as getDesignationRank } from '@repo/rbac';
 import { useAuth } from '@/context/AuthContext';
 import ProtectedRoute from '@/components/auth/ProtectedRoute';
-import PageHeader from '@/components/common/PageHeader';
+import PageHeader from '@/components/Common/PageHeader';
 import Toast from '@/components/Common/Toast';
 import TableActionButton from '@/components/Common/TableActionButton';
+import PendingMemberRequests from '@/components/Common/PendingMemberRequests';
 import { Button, Input, Badge, Card, ConfirmModal } from '@/components/ui';
 import apiClient from '@/lib/api';
 import TeamService from '@/services/admin/teamService';
@@ -29,68 +31,13 @@ import {
   ChevronDown,
 } from '@/components/icons';
 
-const POSITION_PRESETS = {
-  OPERATIONAL: ['Lead', 'Co-Lead', 'Member'],
-  GLOBAL: [
-    'President',
-    'Vice President',
-    'Secretary',
-    'Club Secretary',
-    'Joint Secretary',
-    'Treasurer',
-    'Coordinator',
-    'Co-Coordinator',
-    'Member',
-  ],
-  FACULTY: ['Professor-In-Charge', 'Faculty Advisor', 'Faculty Mentor', 'Member'],
-};
-
-const EXTRA_RESOURCE_OPTIONS = [
-  { id: 'cms_gallery', label: 'Gallery' },
-  { id: 'cms_notices', label: 'Notices' },
-  { id: 'cms_incubations', label: 'Incubation' },
-  { id: 'cms_events', label: 'Events' },
-  { id: 'cms_talks', label: 'Entrepreneurship Talks' },
-  { id: 'cms_faqs', label: 'FAQs' },
-  { id: 'cms_queries', label: 'Inquiries' },
-  { id: 'induction', label: 'Induction' },
-  { id: 'induction_application', label: 'Induction' },
-  { id: 'induction_evaluation', label: 'Induction' },
-  { id: 'induction_interview', label: 'Induction' },
-  { id: 'induction_settings', label: 'Induction' },
-  { id: 'induction_account', label: 'Induction' },
-];
-
-const IGNORED_RESOURCES = new Set([
-  'cms_team',
-  'documents',
-  'team',
-  'teams',
-  'user',
-  'users',
-  'role',
-  'roles',
-  'settings',
-  'activity_log',
-]);
-
-const RESOURCE_LABEL_MAP = Object.fromEntries(
-  EXTRA_RESOURCE_OPTIONS.map((r) => [r.id, r.label])
-);
-
 function getResourceLabel(resource) {
   return (
-    RESOURCE_LABEL_MAP[resource] ||
+    RESOURCE_LABELS[resource] ||
     String(resource || '')
       .replace(/^cms_/, '')
       .replace(/_/g, ' ')
   );
-}
-
-function sectionBadge(type) {
-  if (type === 'GLOBAL') return { label: 'Executive', variant: 'purple' };
-  if (type === 'FACULTY') return { label: 'Faculty Team', variant: 'amber' };
-  return { label: 'Operational', variant: 'blue' };
 }
 
 export default function TeamDetailPage() {
@@ -177,14 +124,20 @@ export default function TeamDetailPage() {
       setMemberRequests(requestsList || []);
     } catch (err) {
       console.error('Failed to load team details:', err);
-      setError(err?.response?.data?.error || err?.message || 'Failed to load team details.');
+      setError(err?.message || 'Failed to load team details.');
     } finally {
       setIsLoading(false);
     }
   }, [teamId]);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   const members = useMemo(() => team?.members || [], [team]);
@@ -206,7 +159,7 @@ export default function TeamDetailPage() {
       .map((p) => p.resource)
       .filter(Boolean);
     const labels = [...direct, ...fromRoles]
-      .filter((r) => !IGNORED_RESOURCES.has(r))
+      .filter((r) => !IGNORED_RESOURCE_KEYS.has(r))
       .map((r) => getResourceLabel(r));
     return Array.from(new Set(labels));
   }, [team]);
@@ -235,15 +188,22 @@ export default function TeamDetailPage() {
 
   const positionOptions =
     POSITION_PRESETS[team?.type || 'OPERATIONAL'] || POSITION_PRESETS.OPERATIONAL;
+  const defaultPosition = positionOptions[positionOptions.length - 1] || 'Member';
+  const effectiveAddExistingPosition = positionOptions.includes(addExistingPosition)
+    ? addExistingPosition
+    : defaultPosition;
+  const effectiveNewMemberPosition = positionOptions.includes(newMemberForm.position)
+    ? newMemberForm.position
+    : defaultPosition;
 
   const handleAddExistingMember = async (e) => {
     e.preventDefault();
     if (!addExistingUserId) return;
     setAddingMember(true);
     try {
-      const res = await TeamService.addMembers(teamId, [addExistingUserId], addExistingPosition);
+      const res = await TeamService.addMembers(teamId, [addExistingUserId], effectiveAddExistingPosition);
       setAddExistingUserId('');
-      setAddExistingPosition('Member');
+      setAddExistingPosition(defaultPosition);
       setShowAddForm(false);
       setToast({
         type: 'success',
@@ -255,7 +215,7 @@ export default function TeamDetailPage() {
     } catch (err) {
       setToast({
         type: 'error',
-        message: err?.response?.data?.error || err?.message || 'Failed to add member.',
+        message: err?.message || 'Failed to add member.',
       });
     } finally {
       setAddingMember(false);
@@ -269,6 +229,7 @@ export default function TeamDetailPage() {
     try {
       const res = await TeamService.createAndAddMember(teamId, {
         ...newMemberForm,
+        position: effectiveNewMemberPosition,
         name: newMemberForm.name.trim(),
         email: newMemberForm.email.trim().toLowerCase(),
       });
@@ -278,7 +239,7 @@ export default function TeamDetailPage() {
         phoneNumber: '',
         department: '',
         post: '',
-        position: 'Member',
+        position: defaultPosition,
       });
       setShowAddForm(false);
       setToast({
@@ -289,12 +250,7 @@ export default function TeamDetailPage() {
       });
       await loadData();
     } catch (err) {
-      const errData = err?.response?.data?.error;
-      const msg =
-        typeof errData === 'string'
-          ? errData
-          : errData?.formErrors?.[0] || err?.message || 'Failed to create member.';
-      setToast({ type: 'error', message: msg });
+      setToast({ type: 'error', message: err?.message || 'Failed to create member.' });
     } finally {
       setAddingMember(false);
     }
@@ -316,7 +272,7 @@ export default function TeamDetailPage() {
     } catch (err) {
       setToast({
         type: 'error',
-        message: err?.response?.data?.error || err?.message || 'Failed to update suspension status.',
+        message: err?.message || 'Failed to update suspension status.',
       });
     }
   };
@@ -336,7 +292,7 @@ export default function TeamDetailPage() {
     } catch (err) {
       setToast({
         type: 'error',
-        message: err?.response?.data?.error || err?.message || 'Failed to remove member.',
+        message: err?.message || 'Failed to remove member.',
       });
       setRemoveConfirmMember(null);
     }
@@ -351,7 +307,7 @@ export default function TeamDetailPage() {
     } catch (err) {
       setToast({
         type: 'error',
-        message: err?.response?.data?.error || err?.message || 'Failed to approve request.',
+        message: err?.message || 'Failed to approve request.',
       });
     } finally {
       setProcessingRequestId(null);
@@ -367,7 +323,7 @@ export default function TeamDetailPage() {
     } catch (err) {
       setToast({
         type: 'error',
-        message: err?.response?.data?.error || err?.message || 'Failed to reject request.',
+        message: err?.message || 'Failed to reject request.',
       });
     } finally {
       setProcessingRequestId(null);
@@ -389,11 +345,17 @@ export default function TeamDetailPage() {
 
   const canEditMemberPosition = (member) => {
     if (!member) return false;
-    if (isSuperAdmin) return true;
+    if (canManageTeamInfo) return true;
     if (actorTeamRank >= 3) return true;
     if (actorTeamRank === 2) return getDesignationRank(member.position) < actorTeamRank;
     return false;
   };
+
+  const canSuspendMember = (member) =>
+    Boolean(member && isSuperAdmin && member.id !== currentUser?.id);
+
+  const canRemoveMember = (member) =>
+    Boolean(member && member.id !== currentUser?.id && canEditMemberPosition(member));
 
   const handleSaveAdditionalAccess = async () => {
     if (!accessModalMember) return;
@@ -414,7 +376,7 @@ export default function TeamDetailPage() {
       setToast({
         type: 'error',
         message:
-          err?.response?.data?.error || err?.message || 'Failed to update member details.',
+          err?.message || 'Failed to update member details.',
       });
     } finally {
       setSavingAccess(false);
@@ -459,7 +421,7 @@ export default function TeamDetailPage() {
     } catch (err) {
       setToast({
         type: 'error',
-        message: err?.response?.data?.error || err?.message || 'Failed to update team info.',
+        message: err?.message || 'Failed to update team info.',
       });
     } finally {
       setSavingTeam(false);
@@ -473,7 +435,7 @@ export default function TeamDetailPage() {
     } catch (err) {
       setToast({
         type: 'error',
-        message: err?.response?.data?.error || err?.message || 'Failed to delete team.',
+        message: err?.message || 'Failed to delete team.',
       });
       setDeleteTeamConfirmOpen(false);
     }
@@ -503,7 +465,7 @@ export default function TeamDetailPage() {
           <>
             <PageHeader
               icon={Users2}
-              title={`Team: ${team.name === 'Executive & Global Leadership' ? 'Executive' : team.name}`}
+              title={`Team: ${team.name}`}
               description={`Total Members: ${members.length}`}
               actions={
                 <div className="flex items-center gap-2">
@@ -615,7 +577,7 @@ export default function TeamDetailPage() {
                         Add Team Member
                       </h3>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Add an existing user or create a new member for {team?.name === 'Executive & Global Leadership' ? 'Executive' : team?.name || 'this team'}.
+                        Add an existing user or create a new member for {team?.name || 'this team'}.
                       </p>
                     </div>
                     <button
@@ -679,7 +641,7 @@ export default function TeamDetailPage() {
                               Designation
                             </label>
                             <select
-                              value={addExistingPosition}
+                              value={effectiveAddExistingPosition}
                               onChange={(e) => setAddExistingPosition(e.target.value)}
                               className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#1B202C] bg-white dark:bg-[#07090E] text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:border-[#1E40AF] dark:focus:border-blue-500"
                             >
@@ -748,7 +710,7 @@ export default function TeamDetailPage() {
                               Designation
                             </label>
                             <select
-                              value={newMemberForm.position}
+                              value={effectiveNewMemberPosition}
                               onChange={(e) =>
                                 setNewMemberForm((f) => ({ ...f, position: e.target.value }))
                               }
@@ -802,101 +764,19 @@ export default function TeamDetailPage() {
               </div>
             )}
 
-            {memberRequests.length > 0 && (
-              <Card
-                padding="p-0"
-                className="overflow-hidden border border-slate-200 dark:border-[#1B202C] rounded-lg"
-              >
-                <div className="px-5 py-3.5 border-b border-slate-200 dark:border-[#1B202C] flex items-center justify-between bg-slate-50/80 dark:bg-[#07090E]">
-                  <div className="flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 text-amber-500" />
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-white">
-                      Pending Member Requests ({memberRequests.length})
-                    </h3>
-                  </div>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {isSuperAdmin
-                      ? 'Approve or reject team member changes'
-                      : 'Awaiting Super Admin approval'}
-                  </span>
-                </div>
-                <div className="divide-y divide-slate-200 dark:divide-[#1B202C]">
-                  {memberRequests.map((req) => {
-                    const isDelete = req.type === 'DELETE_MEMBER' || req.type === 'REMOVE_MEMBER';
-                    const isCreateNew = req.type === 'ADD_NEW' || req.type === 'CREATE_AND_ADD_MEMBER';
-                    const targetLabel =
-                      req.targetUser?.name ||
-                      req.targetUser?.email ||
-                      req.payload?.name ||
-                      req.payload?.email ||
-                      'Member';
-                    const targetEmail = req.targetUser?.email || req.payload?.email;
-                    const positionLabel = req.payload?.position;
-                    const busy = processingRequestId === req.id;
-
-                    return (
-                      <div
-                        key={req.id}
-                        className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-[#0B0D13]"
-                      >
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Badge variant={isDelete ? 'red' : 'emerald'} size="xs">
-                              {isDelete
-                                ? 'Delete Member'
-                                : isCreateNew
-                                  ? 'New User + Add'
-                                  : 'Add Member'}
-                            </Badge>
-                            <span className="text-xs font-bold text-slate-900 dark:text-white">
-                              {targetLabel}
-                            </span>
-                            {targetEmail && targetEmail !== targetLabel && (
-                              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                                ({targetEmail})
-                              </span>
-                            )}
-                            {positionLabel && !isDelete && (
-                              <Badge variant="slate" size="xs">
-                                {positionLabel}
-                              </Badge>
-                            )}
-                          </div>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                            Requested by {req.requestedBy?.name || req.requestedBy?.email || 'Team Lead'}
-                          </p>
-                        </div>
-
-                        {isSuperAdmin ? (
-                          <div className="flex items-center gap-2 shrink-0">
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              disabled={busy}
-                              onClick={() => handleApproveMemberRequest(req.id)}
-                            >
-                              {busy ? 'Processing...' : 'Approve'}
-                            </Button>
-                            <Button
-                              variant="danger"
-                              size="sm"
-                              disabled={busy}
-                              onClick={() => handleRejectMemberRequest(req.id)}
-                            >
-                              Reject
-                            </Button>
-                          </div>
-                        ) : (
-                          <Badge variant="amber" size="xs">
-                            Pending Super Admin
-                          </Badge>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </Card>
-            )}
+            <PendingMemberRequests
+              requests={memberRequests}
+              processingId={processingRequestId}
+              isSuperAdmin={isSuperAdmin}
+              showTeamBadge={false}
+              subtitle={
+                isSuperAdmin
+                  ? 'Approve or reject team member changes'
+                  : 'Awaiting Super Admin approval'
+              }
+              onApprove={handleApproveMemberRequest}
+              onReject={handleRejectMemberRequest}
+            />
 
             {/* Team Members Tabular List */}
             <Card className="bg-white dark:bg-[#0B0D13] border border-slate-200 dark:border-[#1B202C] shadow-2xs overflow-hidden">
@@ -993,23 +873,29 @@ export default function TeamDetailPage() {
                               onClick={(e) => e.stopPropagation()}
                             >
                               <div className="inline-flex items-center justify-center gap-1.5">
-                                <TableActionButton
-                                  icon={Edit2}
-                                  label="Edit"
-                                  onClick={() => openAdditionalAccessModal(member)}
-                                />
-                                <TableActionButton
-                                  icon={member.banned ? UserCheck : Ban}
-                                  label={member.banned ? 'Unsuspend' : 'Suspend'}
-                                  tone={member.banned ? 'success' : 'warning'}
-                                  onClick={() => setSuspendConfirmMember(member)}
-                                />
-                                <TableActionButton
-                                  icon={Trash2}
-                                  label="Delete"
-                                  tone="danger"
-                                  onClick={() => setRemoveConfirmMember(member)}
-                                />
+                                {canEditMemberPosition(member) && (
+                                  <TableActionButton
+                                    icon={Edit2}
+                                    label="Edit"
+                                    onClick={() => openAdditionalAccessModal(member)}
+                                  />
+                                )}
+                                {canSuspendMember(member) && (
+                                  <TableActionButton
+                                    icon={member.banned ? UserCheck : Ban}
+                                    label={member.banned ? 'Unsuspend' : 'Suspend'}
+                                    tone={member.banned ? 'success' : 'warning'}
+                                    onClick={() => setSuspendConfirmMember(member)}
+                                  />
+                                )}
+                                {canRemoveMember(member) && (
+                                  <TableActionButton
+                                    icon={Trash2}
+                                    label="Remove from team"
+                                    tone="danger"
+                                    onClick={() => setRemoveConfirmMember(member)}
+                                  />
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -1120,7 +1006,7 @@ export default function TeamDetailPage() {
                       Team
                     </div>
                     <div className="font-semibold text-slate-800 dark:text-slate-100 mt-0.5">
-                      {team?.name === 'Executive & Global Leadership' ? 'Executive' : team?.name}
+                      {team?.name}
                     </div>
                   </div>
                 </div>
@@ -1333,36 +1219,40 @@ export default function TeamDetailPage() {
               {/* Modal Footer */}
               <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/70 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className={
-                      accessModalMember.banned
-                        ? 'text-emerald-600 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30 hover:bg-emerald-50 dark:hover:bg-emerald-500/15'
-                        : 'text-amber-600 dark:text-amber-300 border-amber-200 dark:border-amber-500/30 hover:bg-amber-50 dark:hover:bg-amber-500/15'
-                    }
-                    onClick={() => {
-                      const target = accessModalMember;
-                      setAccessModalMember(null);
-                      setSuspendConfirmMember(target);
-                    }}
-                  >
-                    {accessModalMember.banned ? 'Unsuspend' : 'Suspend'}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="text-rose-600 dark:text-rose-300 border-rose-200 dark:border-rose-500/30 hover:bg-rose-50 dark:hover:bg-rose-500/15"
-                    onClick={() => {
-                      const target = accessModalMember;
-                      setAccessModalMember(null);
-                      setRemoveConfirmMember(target);
-                    }}
-                  >
-                    Delete
-                  </Button>
+                  {canSuspendMember(accessModalMember) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className={
+                        accessModalMember.banned
+                          ? 'text-emerald-600 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30 hover:bg-emerald-50 dark:hover:bg-emerald-500/15'
+                          : 'text-amber-600 dark:text-amber-300 border-amber-200 dark:border-amber-500/30 hover:bg-amber-50 dark:hover:bg-amber-500/15'
+                      }
+                      onClick={() => {
+                        const target = accessModalMember;
+                        setAccessModalMember(null);
+                        setSuspendConfirmMember(target);
+                      }}
+                    >
+                      {accessModalMember.banned ? 'Unsuspend' : 'Suspend'}
+                    </Button>
+                  )}
+                  {canRemoveMember(accessModalMember) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="text-rose-600 dark:text-rose-300 border-rose-200 dark:border-rose-500/30 hover:bg-rose-50 dark:hover:bg-rose-500/15"
+                      onClick={() => {
+                        const target = accessModalMember;
+                        setAccessModalMember(null);
+                        setRemoveConfirmMember(target);
+                      }}
+                    >
+                      Remove from team
+                    </Button>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2">

@@ -27,22 +27,55 @@ apiClient.interceptors.request.use(
   }
 );
 
+export class ApiError extends Error {
+  constructor(message, { status = 500, data = null, response = undefined } = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.data = data;
+    this.response = response;
+  }
+}
+
+function formatErrorMessage(error) {
+  const raw =
+    error.response?.data?.error?.message ??
+    error.response?.data?.error ??
+    error.response?.data?.message ??
+    error.message;
+
+  if (typeof raw === 'string' && raw.trim()) {
+    return raw;
+  }
+
+  if (raw && typeof raw === 'object') {
+    const formErrors = Array.isArray(raw.formErrors) ? raw.formErrors : [];
+    const fieldErrors =
+      raw.fieldErrors && typeof raw.fieldErrors === 'object'
+        ? Object.entries(raw.fieldErrors).flatMap(([field, msgs]) =>
+            Array.isArray(msgs) ? msgs.map((m) => `${field}: ${m}`) : []
+          )
+        : [];
+    const combined = [...formErrors, ...fieldErrors].filter(Boolean);
+    if (combined.length > 0) {
+      return combined.join(', ');
+    }
+  }
+
+  return 'An unexpected error occurred';
+}
+
 // Response interceptor for unified error formatting and session expiration
 apiClient.interceptors.response.use(
   (response) => {
     return response.data;
   },
   (error) => {
-    const errorResponse = {
+    const apiError = new ApiError(formatErrorMessage(error), {
       status: error.response?.status || 500,
-      message:
-        error.response?.data?.error?.message ||
-        error.response?.data?.error ||
-        error.response?.data?.message ||
-        error.message ||
-        'An unexpected error occurred',
       data: error.response?.data || null,
-    };
+      response: error.response,
+    });
 
     // If 401 Unauthorized occurs on protected routes (session expired)
     if (error.response?.status === 401) {
@@ -51,7 +84,7 @@ apiClient.interceptors.response.use(
       }
     }
 
-    return Promise.reject(errorResponse);
+    return Promise.reject(apiError);
   }
 );
 

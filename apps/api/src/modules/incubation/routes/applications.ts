@@ -106,7 +106,7 @@ export const applicationRoutes: FastifyPluginAsync = async (app) => {
     {
       preHandler: [
         authorize({
-          permission: InductionPermissions.APPLICATION_UPDATE_STATUS,
+          permission: InductionPermissions.ACCOUNT_CREATE_ANY,
         }),
       ],
     },
@@ -122,7 +122,8 @@ export const applicationRoutes: FastifyPluginAsync = async (app) => {
           user,
         });
       } catch (err: any) {
-        return reply.status(400).send({
+        const status = err?.statusCode === 409 ? 409 : 400;
+        return reply.status(status).send({
           success: false,
           error: err.message || "Failed to create user account from candidate",
         });

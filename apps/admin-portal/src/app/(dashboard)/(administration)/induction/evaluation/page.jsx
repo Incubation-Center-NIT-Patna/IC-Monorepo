@@ -1,18 +1,14 @@
 'use client';
 
-import React, { useState, useMemo, useEffect, useCallback, Suspense } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { useAuth } from '@/context/AuthContext';
-import { PERMISSIONS } from '@/constants/rbac';
 import { CandidateService } from '@/services/incubation/candidateService';
-import { ActivityService } from '@/services/admin/activityService';
-import { getEvaluationParameters } from '@/services/incubation/incubationSettingsService';
 import InductionService from '@/services/incubation/inductionService';
 import ProtectedRoute from '@/components/auth/ProtectedRoute';
 import CardWrapper from '@/components/Common/CardWrapper';
 import Toast from '@/components/Common/Toast';
-import PageHeader from '@/components/common/PageHeader';
-import { Badge, Button } from '@/components/ui';
+import PageHeader from '@/components/Common/PageHeader';
+import { Badge, Button, ConfirmModal } from '@/components/ui';
 import {
   Code2,
   Users,
@@ -29,6 +25,7 @@ import {
   RefreshCw,
 } from '@/components/icons';
 
+import { PERMISSIONS } from '@/constants/rbac';
 import apiClient from '@/lib/api';
 
 const ICON_MAP = {
@@ -41,13 +38,15 @@ const ICON_MAP = {
 
 function EvaluationContent() {
   const searchParams = useSearchParams();
-  const queryCandidateId = searchParams.get('candidateId');
-  const { currentUser } = useAuth();
+  const initialCandidateIdRef = useRef(searchParams.get('candidateId') || '');
 
   const [candidates, setCandidates] = useState([]);
-  const [selectedCandidateId, setSelectedCandidateId] = useState(queryCandidateId || '');
+  const [selectedCandidateId, setSelectedCandidateId] = useState(
+    () => searchParams.get('candidateId') || ''
+  );
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isAcceptConfirmOpen, setIsAcceptConfirmOpen] = useState(false);
   const [parameters, setParameters] = useState([]);
   const [availableTags, setAvailableTags] = useState([]);
 
@@ -56,24 +55,34 @@ function EvaluationContent() {
   const [selectedTags, setSelectedTags] = useState([]);
 
   const [toast, setToast] = useState(null);
+  const [scoringScale, setScoringScale] = useState({
+    minScore: 1,
+    maxScore: 5,
+    shortlistThreshold: 60,
+    selectionThreshold: 80,
+  });
 
   const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [res, dbParams, dbTagsRes] = await Promise.all([
+      const [res, evalConfig] = await Promise.all([
         CandidateService.fetchApplications({ page: 1, limit: 100 }),
-        getEvaluationParameters(),
-        apiClient.get('/settings/feedback_tags').catch(() => null),
+        apiClient.get('/induction/evaluation-config').catch(() => null),
       ]);
 
-      if (dbTagsRes?.value && Array.isArray(dbTagsRes.value)) {
-        setAvailableTags(dbTagsRes.value);
+      if (evalConfig?.scoringScale && typeof evalConfig.scoringScale === 'object') {
+        setScoringScale((prev) => ({ ...prev, ...evalConfig.scoringScale }));
       }
 
-      if (dbParams && Array.isArray(dbParams) && dbParams.length > 0) {
+      if (Array.isArray(evalConfig?.tags)) {
+        setAvailableTags(evalConfig.tags);
+      }
+
+      const dbParams = evalConfig?.parameters;
+      if (Array.isArray(dbParams) && dbParams.length > 0) {
         const formatted = dbParams.map((p, idx) => ({
           id: p.id || `param_${idx}`,
-          title: p.title || p.parameterName || p.name || `Parameter ${idx + 1}`,
+          name: p.name || p.parameterName || p.title || `Parameter ${idx + 1}`,
           weight: Number(p.weight ?? p.weighttage ?? 20),
           icon: ICON_MAP[p.id] || Sliders,
           minLabel: p.minLabel || 'Basic (1.0)',
@@ -89,11 +98,11 @@ function EvaluationContent() {
         });
       }
 
-      if (res && res.candidates && res.candidates.length > 0) {
+      if (res?.candidates?.length > 0) {
         setCandidates(res.candidates);
-        if (!selectedCandidateId || !res.candidates.some((c) => c.id === selectedCandidateId)) {
-          setSelectedCandidateId(queryCandidateId || res.candidates[0].id);
-        }
+        const preferredId = initialCandidateIdRef.current;
+        const matched = preferredId && res.candidates.find((c) => c.id === preferredId);
+        setSelectedCandidateId(matched ? matched.id : res.candidates[0].id);
       } else {
         setCandidates([]);
       }
@@ -103,10 +112,16 @@ function EvaluationContent() {
     } finally {
       setIsLoading(false);
     }
-  }, [queryCandidateId, selectedCandidateId]);
+  }, []);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   const activeCandidate = useMemo(() => {
@@ -120,28 +135,29 @@ function EvaluationContent() {
   useEffect(() => {
     if (!activeCandidate) return;
 
-    setNotes(activeCandidate.notes || '');
-    setSelectedTags(
-      Array.isArray(activeCandidate.selectedTags) && activeCandidate.selectedTags.length > 0
-        ? activeCandidate.selectedTags
-        : ['Quick Learner', 'Strong Problem Solving']
-    );
+    let ignore = false;
+    Promise.resolve().then(() => {
+      if (ignore) return;
+      setNotes(activeCandidate.notes || '');
+      setSelectedTags(Array.isArray(activeCandidate.selectedTags) ? activeCandidate.selectedTags : []);
+    });
 
     if (activeCandidate.activeInterviewId) {
       InductionService.getInterviewById(activeCandidate.activeInterviewId)
         .then((res) => {
+          if (ignore) return;
           if (res && res.interview) {
             const intv = res.interview;
             if (intv.interviewNotes) setNotes(intv.interviewNotes);
-            if (Array.isArray(intv.feedbackTags) && intv.feedbackTags.length > 0) {
+            if (Array.isArray(intv.feedbackTags)) {
               setSelectedTags(intv.feedbackTags);
             }
 
             if (intv.round?.evaluationParameters?.length > 0) {
               const roundParams = intv.round.evaluationParameters.map((p) => ({
                 id: p.id,
-                title: p.parameterName,
-                weight: p.weighttage || 20,
+                name: p.name ?? p.parameterName,
+                weight: Number(p.weight ?? p.weighttage ?? 20),
                 icon: ICON_MAP[p.id] || Sliders,
                 minLabel: 'Basic (1.0)',
                 maxLabel: 'Mastery (5.0)',
@@ -158,9 +174,13 @@ function EvaluationContent() {
           }
         })
         .catch((err) => {
-          console.warn('Could not load interview details:', err);
+          if (!ignore) console.warn('Could not load interview details:', err);
         });
     }
+
+    return () => {
+      ignore = true;
+    };
   }, [activeCandidate]);
 
   const { aggregateScore, percentageScore, recommendation } = useMemo(() => {
@@ -202,23 +222,24 @@ function EvaluationContent() {
     );
   };
 
+  const buildScoresPayload = () =>
+    parameters.map((p) => ({
+      parameterId: p.id,
+      rawScore: Number(scores[p.id] ?? scoringScale.minScore ?? 1),
+    }));
+
   const handleSaveDraft = async () => {
-    if (!activeCandidate) return;
+    if (!activeCandidate?.activeInterviewId) return;
     setIsSubmitting(true);
 
     try {
-      if (activeCandidate.activeInterviewId) {
-        await InductionService.submitEvaluation(activeCandidate.activeInterviewId, {
-          scores: Object.entries(scores).map(([k, v]) => ({
-            parameterId: k,
-            rawScore: v,
-          })),
-          notes,
-          feedbackTags: selectedTags,
-          recommendation,
-          isFinal: false,
-        });
-      }
+      await InductionService.submitEvaluation(activeCandidate.activeInterviewId, {
+        scores: buildScoresPayload(),
+        notes,
+        feedbackTags: selectedTags,
+        recommendation,
+        isFinal: false,
+      });
 
       setCandidates((prev) =>
         prev.map((c) =>
@@ -227,14 +248,6 @@ function EvaluationContent() {
             : c
         )
       );
-
-      ActivityService.logActivity({
-        user: currentUser?.name || 'Evaluator',
-        role: currentUser?.role || 'Reviewer',
-        action: `Saved evaluation draft for candidate ${activeCandidate.name} (${percentageScore}/100)`,
-        category: 'Evaluation',
-        status: 'Saved',
-      });
 
       setToast({
         message: `Evaluation draft for ${activeCandidate.name} saved successfully.`,
@@ -251,46 +264,29 @@ function EvaluationContent() {
     }
   };
 
-  const handleSubmitEvaluation = async () => {
-    if (!activeCandidate) return;
+  const performSubmitEvaluation = async () => {
+    if (!activeCandidate?.activeInterviewId) return;
     setIsSubmitting(true);
 
-    const newStatus = percentageScore >= 80 ? 'Selected' : 'Interviewed';
-
     try {
-      if (activeCandidate.activeInterviewId) {
-        await InductionService.submitEvaluation(activeCandidate.activeInterviewId, {
-          scores: Object.entries(scores).map(([k, v]) => ({
-            parameterId: k,
-            rawScore: v,
-          })),
-          notes,
-          feedbackTags: selectedTags,
-          recommendation,
-          isFinal: true,
-        });
-      }
-
-      await CandidateService.updateCandidateStatus(activeCandidate.id, newStatus, notes);
-
-      ActivityService.logActivity({
-        user: currentUser?.name || 'Evaluator',
-        role: currentUser?.role || 'Reviewer',
-        action: `Completed evaluation for ${activeCandidate.name}: scored ${percentageScore}/100 (${recommendation})`,
-        category: 'Evaluation',
-        status: 'Completed',
+      const res = await InductionService.submitEvaluation(activeCandidate.activeInterviewId, {
+        scores: buildScoresPayload(),
+        notes,
+        feedbackTags: selectedTags,
+        recommendation,
+        isFinal: true,
       });
 
+      const serverStatus = res?.status || 'Evaluated';
       setToast({
-        message: `Evaluation submitted for ${activeCandidate.name} (${percentageScore}/100)! Status updated to ${newStatus}.`,
+        message: `Evaluation submitted for ${activeCandidate.name} (${res?.percentageScore ?? percentageScore}/100)! Status updated to ${serverStatus}.`,
         type: 'success',
       });
 
-      // Update candidate in local state
       setCandidates((prev) =>
         prev.map((c) =>
           c.id === activeCandidate.id
-            ? { ...c, status: newStatus, score: percentageScore, notes, selectedTags }
+            ? { ...c, status: serverStatus, score: res?.percentageScore ?? percentageScore, notes, selectedTags }
             : c
         )
       );
@@ -303,6 +299,16 @@ function EvaluationContent() {
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleSubmitEvaluation = () => {
+    if (!activeCandidate?.activeInterviewId) return;
+    const selectionThreshold = Number(scoringScale.selectionThreshold ?? 80);
+    if (percentageScore >= selectionThreshold) {
+      setIsAcceptConfirmOpen(true);
+      return;
+    }
+    performSubmitEvaluation();
   };
 
   return (
@@ -429,7 +435,7 @@ function EvaluationContent() {
                         </span>
                         <div className="min-w-0">
                           <h4 className="font-bold text-slate-900 dark:text-white text-xs truncate">
-                            {param.title}
+                            {param.name}
                           </h4>
                           <span className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold">
                             Weightage: {param.weight}%
@@ -566,11 +572,17 @@ function EvaluationContent() {
             </div>
           </CardWrapper>
 
+          {!activeCandidate?.activeInterviewId && (
+            <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs text-amber-800 dark:text-amber-300 font-medium">
+              No interview is scheduled for this candidate yet. Schedule an interview before saving or submitting an evaluation.
+            </div>
+          )}
+
           {/* Action Buttons */}
           <div className="grid grid-cols-2 gap-3">
             <Button
               variant="outline"
-              disabled={isSubmitting}
+              disabled={isSubmitting || !activeCandidate?.activeInterviewId}
               onClick={handleSaveDraft}
               className="w-full justify-center py-2 rounded-lg font-bold"
             >
@@ -579,7 +591,7 @@ function EvaluationContent() {
 
             <Button
               variant="primary"
-              disabled={isSubmitting}
+              disabled={isSubmitting || !activeCandidate?.activeInterviewId}
               onClick={handleSubmitEvaluation}
               className="w-full justify-center py-2 rounded-lg font-bold"
             >
@@ -588,6 +600,18 @@ function EvaluationContent() {
           </div>
         </div>
       </div>
+
+      <ConfirmModal
+        isOpen={isAcceptConfirmOpen}
+        onClose={() => setIsAcceptConfirmOpen(false)}
+        onConfirm={() => {
+          setIsAcceptConfirmOpen(false);
+          performSubmitEvaluation();
+        }}
+        title="Confirm Candidate Acceptance"
+        message={`Score ${percentageScore}/100 meets the selection threshold (${scoringScale.selectionThreshold}%). Submitting will mark ${activeCandidate?.name || 'this candidate'} as ACCEPTED. Proceed?`}
+        confirmText="Confirm & Accept"
+      />
     </div>
   );
 }

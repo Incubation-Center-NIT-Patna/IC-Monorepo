@@ -58,7 +58,7 @@ export default function DashboardPage() {
             ? CandidateService.fetchApplications({ page: 1, limit: 5 }).catch(() => null)
             : Promise.resolve(null),
           canManageQueries
-            ? ContentService.getItems('queries').catch(() => [])
+            ? ContentService.getItems('queries', { limit: 5 }).catch(() => [])
             : Promise.resolve(null),
           isSuperAdmin
             ? getRecentActivitiesPreview(10).catch(() => [])
@@ -67,14 +67,8 @@ export default function DashboardPage() {
 
         if (dashStats) {
           setStats({
-            activeNotices: dashStats.activeNotices ?? 0,
-            totalIncubations: dashStats.totalIncubations ?? 0,
-            graduatedStartups: dashStats.graduatedStartups ?? 0,
-            upcomingEvents: dashStats.upcomingEvents ?? 0,
-            totalMentors: dashStats.totalMentors ?? 0,
-            totalStudents: dashStats.totalStudents ?? 0,
-            pendingQueries: dashStats.pendingQueries ?? 0,
-            totalApplicants: dashStats.totalApplications ?? 0,
+            ...dashStats,
+            totalApplicants: dashStats.totalApplications,
           });
           if (!canManageQueries && Array.isArray(dashStats.recentQueries)) {
             setRecentQueries(dashStats.recentQueries.slice(0, 5));

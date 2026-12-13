@@ -1,12 +1,12 @@
 import type { PrismaClient } from "@repo/database";
-import type {
-  PermissionDefinition,
-  PermissionRepository,
-  PermissionAction,
-  PermissionScope,
-  AuthorizationContext,
+import {
+  getPositionRank,
+  type PermissionDefinition,
+  type PermissionRepository,
+  type PermissionAction,
+  type PermissionScope,
+  type AuthorizationContext,
 } from "@repo/rbac";
-import { getPositionRank } from "../middleware/team-rbac";
 
 export class PrismaPermissionRepository implements PermissionRepository {
   constructor(private readonly prisma: PrismaClient) {}

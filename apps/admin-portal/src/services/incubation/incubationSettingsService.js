@@ -125,7 +125,30 @@ export const resetAllSettings = async () => {
       enabled: true,
     },
   ];
-  await updatePrivacySettings(defaultPrivacy);
+  const defaultEvaluationParameters = [
+    { id: "technical_aptitude", name: "Technical Aptitude", weight: 25 },
+    { id: "problem_solving", name: "Problem Solving", weight: 25 },
+    { id: "communication", name: "Communication & Clarity", weight: 25 },
+    { id: "culture_fit", name: "Culture & Initiative", weight: 25 },
+  ];
+  const defaultScoringScale = {
+    minScore: 1,
+    maxScore: 5,
+    shortlistThreshold: 60,
+    selectionThreshold: 80,
+  };
+
+  await saveAllSettings({
+    privacySettings: defaultPrivacy,
+    evaluationParameters: defaultEvaluationParameters,
+    scoringScale: defaultScoringScale,
+  });
+
+  return {
+    privacySettings: defaultPrivacy,
+    evaluationParameters: defaultEvaluationParameters,
+    scoringScale: defaultScoringScale,
+  };
 };
 
 export const IncubationSettingsService = {

@@ -1,5 +1,8 @@
 import { prisma } from "@repo/database";
+import { getPositionRank } from "@repo/rbac";
 import { permissionService } from "../rbac";
+
+export { getPositionRank };
 
 export type CrudAction = "view" | "read" | "create" | "update" | "delete" | string;
 
@@ -26,27 +29,6 @@ export const RESOURCE_MODULES = [
 ] as const;
 
 const PRIVILEGED_SYSTEM_ROLES = new Set(["super admin", "super_admin", "developer"]);
-
-const LEAD_POSITIONS = new Set([
-  "lead",
-  "club secretary",
-  "professor-in-charge",
-]);
-
-const CO_LEAD_POSITIONS = new Set([
-  "co-lead",
-  "joint secretary",
-  "coordinator",
-  "co-coordinator",
-  "faculty advisor",
-]);
-
-export function getPositionRank(position?: string | null): number {
-  const norm = (position || "member").trim().toLowerCase();
-  if (LEAD_POSITIONS.has(norm)) return 3;
-  if (CO_LEAD_POSITIONS.has(norm)) return 2;
-  return 1;
-}
 
 export async function hasSystemRole(userId: string, roleNames: string[]): Promise<boolean> {
   const match = await prisma.userRole.findFirst({

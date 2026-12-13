@@ -16,34 +16,36 @@ function LoginContent() {
 
   useEffect(() => {
     const errorParam = searchParams.get('error');
-    if (errorParam) {
-      const lower = errorParam.toLowerCase();
-      if (
-        lower.includes('not_found') ||
-        lower.includes('not found') ||
-        lower.includes('not_registered') ||
-        lower.includes('unregistered') ||
-        lower.includes('unable_to_create_user') ||
-        lower.includes('signup_disabled')
-      ) {
-        setErrorMessage(
-          'Unauthorized access: User account not found.'
-        );
-      } else if (
-        lower.includes('forbidden') ||
-        lower.includes('domain') ||
-        lower.includes('access_denied') ||
-        lower.includes('suspended')
-      ) {
-        setErrorMessage(
-          'Unauthorized access: Your account is suspended or not authorized to sign in.'
-        );
-      } else {
-        setErrorMessage(
-          'Unauthorized access: User account not found.'
-        );
-      }
-    }
+    if (!errorParam) return;
+
+    const ERROR_MESSAGES = {
+      not_found: 'Account not found. Only pre-registered users can sign in.',
+      not_registered: 'Your email is not registered. Contact an administrator for access.',
+      unable_to_create_user: 'Account creation is disabled. Ask an administrator to add you first.',
+      signup_disabled: 'Self-registration is disabled for the Admin Portal.',
+      forbidden: 'Access denied. You do not have permission to sign in.',
+      domain: 'Only authorized institutional Google domains are permitted.',
+      access_denied: 'Google sign-in was cancelled or access was denied.',
+      suspended: 'Your account has been suspended. Please contact administration.',
+      sign_in_failed: 'Google sign-in failed. Please try again.',
+    };
+
+    const lower = errorParam.trim().toLowerCase();
+    const exact = ERROR_MESSAGES[lower];
+    const matchedKey = exact
+      ? null
+      : Object.keys(ERROR_MESSAGES).find((code) => lower.includes(code));
+    const nextMessage =
+      exact ||
+      (matchedKey ? ERROR_MESSAGES[matchedKey] : 'Sign-in failed. Please try again.');
+
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) setErrorMessage(nextMessage);
+    });
+    return () => {
+      active = false;
+    };
   }, [searchParams]);
 
   useEffect(() => {

@@ -116,7 +116,6 @@ export const publicMainWebsiteRoutes: FastifyPluginAsync = async (app) => {
               select: {
                 id: true,
                 name: true,
-                email: true,
                 image: true,
                 department: true,
                 post: true,
@@ -140,7 +139,6 @@ export const publicMainWebsiteRoutes: FastifyPluginAsync = async (app) => {
       members: team.members.map((m) => ({
         id: m.user.id,
         name: m.user.name,
-        email: m.user.email,
         image: m.user.image,
         department: m.user.department,
         position: m.position,

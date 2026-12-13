@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { prisma } from "@repo/database";
 import { requireAuth } from "../../middleware/auth";
+import { logActivity } from "../../middleware/activity-logger";
 import {
   canDelegatePermission,
   canRevokePermission,
@@ -170,21 +171,15 @@ export const memberPermissionsRoutes: FastifyPluginAsync = async (app) => {
         updatedRecords.push(upserted);
       }
 
-      await tx.systemActivityLog.create({
-        data: {
-          userId: actor.id,
-          userName: actor.name || actor.email || "Administrator",
-          userRole: actor.role || "Admin",
-          action: "Permission granted/updated for team member",
-          category: "Permissions",
-          type: "user-action",
-          status: "Completed",
-          details: {
-            teamId,
-            targetUserId: userId,
-            previousState,
-            newState: updatedRecords,
-          },
+      await logActivity(request, {
+        tx,
+        action: "Permission granted/updated for team member",
+        category: "Permissions",
+        details: {
+          teamId,
+          targetUserId: userId,
+          previousState,
+          newState: updatedRecords,
         },
       });
 
@@ -248,22 +243,16 @@ export const memberPermissionsRoutes: FastifyPluginAsync = async (app) => {
         },
       });
 
-      await tx.systemActivityLog.create({
-        data: {
-          userId: actor.id,
-          userName: actor.name || actor.email || "Administrator",
-          userRole: actor.role || "Admin",
-          action: `Delegated ${parsed.data.resource} permissions to team member`,
-          category: "Permissions",
-          type: "user-action",
-          status: "Completed",
-          details: {
-            teamId,
-            targetUserId: userId,
-            resource: parsed.data.resource,
-            newState: created,
-            expiresAt: expiresAtDate,
-          },
+      await logActivity(request, {
+        tx,
+        action: `Delegated ${parsed.data.resource} permissions to team member`,
+        category: "Permissions",
+        details: {
+          teamId,
+          targetUserId: userId,
+          resource: parsed.data.resource,
+          newState: created,
+          expiresAt: expiresAtDate,
         },
       });
 
@@ -302,21 +291,15 @@ export const memberPermissionsRoutes: FastifyPluginAsync = async (app) => {
         data: { revokedAt: new Date() },
       });
 
-      await tx.systemActivityLog.create({
-        data: {
-          userId: actor.id,
-          userName: actor.name || actor.email || "Administrator",
-          userRole: actor.role || "Admin",
-          action: "Revoked all team member permissions",
-          category: "Permissions",
-          type: "user-action",
-          status: "Completed",
-          details: {
-            teamId,
-            targetUserId: userId,
-            previousState,
-            newState: [],
-          },
+      await logActivity(request, {
+        tx,
+        action: "Revoked all team member permissions",
+        category: "Permissions",
+        details: {
+          teamId,
+          targetUserId: userId,
+          previousState,
+          newState: [],
         },
       });
     });

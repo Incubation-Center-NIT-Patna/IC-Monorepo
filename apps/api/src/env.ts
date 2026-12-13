@@ -33,6 +33,14 @@ const schema = z.object({
     })
     .url(),
   GOOGLE_ALLOWED_DOMAINS: z.string().optional(),
+  ADMIN_PORTAL_URL: z
+    .string()
+    .url()
+    .default("http://localhost:3007"),
+  EVENTS_PORTAL_URL: z
+    .string()
+    .url()
+    .optional(),
   CORS_ORIGIN: z
     .string()
     .transform((s) =>

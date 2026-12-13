@@ -1,7 +1,21 @@
 import type { FastifyPluginAsync } from "fastify";
 import { cloudinaryService } from "../../lib/cloudinary";
 import { requireAuth } from "../../middleware/auth";
+import { hasAnyTeamPermission } from "../../middleware/team-rbac";
 import { permissionService } from "../../rbac";
+
+const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
+
+const CMS_UPLOAD_RESOURCES = [
+  "cms_gallery",
+  "cms_notices",
+  "cms_events",
+  "cms_incubations",
+  "cms_talks",
+  "cms_faqs",
+  "cms_queries",
+  "cms_team",
+];
 
 export const uploadRoutes: FastifyPluginAsync = async (app) => {
   app.addHook("preHandler", requireAuth);
@@ -15,16 +29,18 @@ export const uploadRoutes: FastifyPluginAsync = async (app) => {
   app.delete("/", async (request, reply) => {
     const user = (request as any).user;
     const auth = await permissionService.getAuthorizationContext(user.id);
-    const hasDeletePerm =
-      auth.isSuperAdmin ||
-      auth.permissions.some((p) => p.scope === "any" && (p.action === "delete" || p.action === "manage" || p.action === "update"));
-    if (!hasDeletePerm) {
-      return reply.status(403).send({ success: false, message: "Forbidden: Insufficient permissions to delete uploaded assets" });
+    if (!auth.isSuperAdmin) {
+      return reply.status(403).send({ success: false, message: "Forbidden: Super Admin access required to delete uploaded assets" });
     }
 
     const body = (request.body || {}) as { publicId?: string };
-    if (!body.publicId || !/^[a-zA-Z0-9/_-]+$/.test(body.publicId) || body.publicId.includes("..")) {
-      return reply.status(400).send({ success: false, message: "Valid publicId is required" });
+    if (
+      !body.publicId ||
+      !body.publicId.startsWith("incubation_center/") ||
+      !/^[a-zA-Z0-9/_-]+$/.test(body.publicId) ||
+      body.publicId.includes("..")
+    ) {
+      return reply.status(400).send({ success: false, message: "Valid publicId under incubation_center/ is required" });
     }
     const deleted = await cloudinaryService.deleteAsset(body.publicId);
     return reply.send({ success: deleted });
@@ -41,6 +57,31 @@ export const uploadRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async (request, reply) => {
+    const user = (request as any).user;
+    const auth = await permissionService.getAuthorizationContext(user.id);
+    const hasCmsCreatePerm =
+      auth.isSuperAdmin ||
+      auth.permissions.some(
+        (p) =>
+          p.key === "cms:create:any" ||
+          p.key === "cms:manage:any" ||
+          (p.resource.startsWith("cms_") &&
+            (p.action === "create" || p.action === "manage") &&
+            p.scope === "any"),
+      );
+
+    if (!hasCmsCreatePerm) {
+      const teamChecks = await Promise.all(
+        CMS_UPLOAD_RESOURCES.map((res) => hasAnyTeamPermission(user.id, res, "create")),
+      );
+      if (!teamChecks.some(Boolean)) {
+        return reply.status(403).send({
+          success: false,
+          message: "Forbidden: Insufficient permissions to upload assets",
+        });
+      }
+    }
+
     try {
       const isMultipart = request.isMultipart();
 
@@ -48,7 +89,7 @@ export const uploadRoutes: FastifyPluginAsync = async (app) => {
       let filename = "image.png";
 
       if (isMultipart) {
-        const file = await request.file();
+        const file = await request.file({ limits: { fileSize: MAX_FILE_SIZE } });
         if (!file) {
           return reply.status(400).send({
             success: false,
@@ -56,6 +97,12 @@ export const uploadRoutes: FastifyPluginAsync = async (app) => {
           });
         }
         buffer = await file.toBuffer();
+        if (file.file.truncated) {
+          return reply.status(413).send({
+            success: false,
+            message: "File size exceeds the 10MB limit",
+          });
+        }
         filename = file.filename || "image.png";
       } else {
         const body = request.body as { data?: string; name?: string };
@@ -78,10 +125,8 @@ export const uploadRoutes: FastifyPluginAsync = async (app) => {
         });
       }
 
-      // Security: File size limit (10MB)
-      const MAX_FILE_SIZE = 10 * 1024 * 1024;
       if (buffer.length > MAX_FILE_SIZE) {
-        return reply.status(400).send({
+        return reply.status(413).send({
           success: false,
           message: "File size exceeds the 10MB limit",
         });
@@ -120,6 +165,12 @@ export const uploadRoutes: FastifyPluginAsync = async (app) => {
         });
       }
     } catch (err: any) {
+      if (err?.code === "FST_REQ_FILE_TOO_LARGE" || err?.statusCode === 413) {
+        return reply.status(413).send({
+          success: false,
+          message: "File size exceeds the 10MB limit",
+        });
+      }
       request.log.error(err, "Image upload failed");
       return reply.status(500).send({
         success: false,

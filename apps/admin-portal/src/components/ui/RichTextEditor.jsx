@@ -2,6 +2,7 @@
 
 import React, { useState, useRef } from 'react';
 import { Eye, Edit2 } from '@/components/icons';
+import SafeHtml from './SafeHtml';
 
 export default function RichTextEditor({
   label,
@@ -41,10 +42,25 @@ export default function RichTextEditor({
   };
 
   const handleInsertLink = () => {
-    const url = prompt('Enter destination URL (e.g., https://example.com):', 'https://');
-    if (url) {
-      applyTag(`<a href="${url}" target="_blank" rel="noopener noreferrer" class="text-[#1E40AF] dark:text-blue-400 underline">`, '</a>', 'link text');
+    const raw = prompt('Enter destination URL (e.g., https://example.com):', 'https://');
+    if (!raw) return;
+    const trimmed = raw.trim();
+    if (!/^https?:\/\//i.test(trimmed)) {
+      alert('Only http:// or https:// URLs are allowed.');
+      return;
     }
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        alert('Only http:// or https:// URLs are allowed.');
+        return;
+      }
+    } catch {
+      alert('Please enter a valid URL.');
+      return;
+    }
+    const escapedUrl = trimmed.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    applyTag(`<a href="${escapedUrl}" target="_blank" rel="noopener noreferrer" class="text-[#1E40AF] dark:text-blue-400 underline">`, '</a>', 'link text');
   };
 
   const handleClearTags = () => {
@@ -182,8 +198,8 @@ export default function RichTextEditor({
         ) : (
           <div className="p-3 text-xs text-slate-800 dark:text-white min-h-[100px] max-h-64 overflow-y-auto bg-slate-50 dark:bg-[#07090E] leading-relaxed font-sans border-t border-slate-200 dark:border-[#1B202C]">
             {value ? (
-              <div
-                dangerouslySetInnerHTML={{ __html: value }}
+              <SafeHtml
+                html={value}
                 className="prose prose-xs dark:prose-invert max-w-none text-slate-800 dark:text-slate-200 space-y-1.5"
               />
             ) : (

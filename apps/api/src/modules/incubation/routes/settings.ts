@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from "fastify";
 import { InductionPermissions } from "@repo/rbac";
+import { prisma } from "@repo/database";
 import { requireAuth } from "../../../middleware/auth";
 import { authorize } from "../../../middleware/rbac";
 import { inductionService } from "../induction.service";
@@ -207,6 +208,48 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
       });
 
       return reply.send(logs);
+    },
+  );
+
+  // 9. GET /api/induction/evaluation-config (parameters + tags + scoringScale for evaluators)
+  app.get(
+    "/evaluation-config",
+    {
+      preHandler: [
+        authorize({
+          any: [
+            InductionPermissions.EVALUATION_READ_ANY,
+            InductionPermissions.EVALUATION_READ_OWN,
+          ],
+        }),
+      ],
+    },
+    async (_request, reply) => {
+      const rows = await prisma.systemSetting.findMany({
+        where: {
+          key: { in: ["evaluation_parameters", "feedback_tags", "scoring_scale"] },
+        },
+        select: { key: true, value: true },
+      });
+
+      const byKey = new Map(rows.map((r) => [r.key, r.value]));
+      const rawParams = Array.isArray(byKey.get("evaluation_parameters"))
+        ? (byKey.get("evaluation_parameters") as any[])
+        : [];
+      const parameters = rawParams.map((p, idx) => ({
+        id: p.id || `param_${idx}`,
+        name: String(p.name ?? p.parameterName ?? p.title ?? `Parameter ${idx + 1}`).trim(),
+        weight: Number(p.weight ?? p.weighttage ?? 20),
+      }));
+      const tags = Array.isArray(byKey.get("feedback_tags"))
+        ? (byKey.get("feedback_tags") as string[])
+        : [];
+      const scoringScale =
+        byKey.get("scoring_scale") && typeof byKey.get("scoring_scale") === "object"
+          ? byKey.get("scoring_scale")
+          : null;
+
+      return reply.send({ parameters, tags, scoringScale });
     },
   );
 };

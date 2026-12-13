@@ -1,15 +1,15 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { getAllActivities } from '@/services/admin/activityService';
 import { formatTimeAgo } from '@/utils/timeUtils';
 import DataTable from '@/components/Common/DataTable';
 import CardWrapper from '@/components/Common/CardWrapper';
-import PageHeader from '@/components/common/PageHeader';
+import PageHeader from '@/components/Common/PageHeader';
 import { History, Clock, Tag, RefreshCw, Search } from '@/components/icons';
 import ProtectedRoute from '@/components/auth/ProtectedRoute';
 import { useAuth } from '@/context/AuthContext';
-import { getDesignationRank } from '@/constants/rbac';
+import { getPositionRank } from '@repo/rbac';
 import { Badge } from '@/components/ui';
 
 function formatActionSummary(action) {
@@ -27,31 +27,51 @@ export default function ActivityLogPage() {
   const { currentUser, isSuperAdmin } = useAuth();
   const highestTeamRank = useMemo(() => {
     const teams = currentUser?.teams || [];
-    return teams.reduce((max, t) => Math.max(max, getDesignationRank(t.position)), 1);
+    return teams.reduce((max, t) => Math.max(max, getPositionRank(t.position)), 1);
   }, [currentUser]);
   const canViewAll = isSuperAdmin;
   const isLead = !canViewAll && highestTeamRank >= 3;
   const isCoLead = !canViewAll && highestTeamRank === 2;
   const [activities, setActivities] = useState([]);
+  const [totalActivities, setTotalActivities] = useState(0);
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(10);
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState('timestamp');
+  const [sortOrder, setSortOrder] = useState('desc');
   const [activeCategory, setActiveCategory] = useState('All');
   const [mobileSearch, setMobileSearch] = useState('');
   const [isLoading, setIsLoading] = useState(true);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     try {
       setIsLoading(true);
-      const data = await getAllActivities({ limit: 100 });
-      setActivities(data || []);
+      const res = await getAllActivities({
+        page,
+        limit,
+        ...(activeCategory !== 'All' ? { category: activeCategory } : {}),
+        ...(search.trim() ? { search: search.trim() } : {}),
+        sortBy,
+        sortOrder,
+      });
+      setActivities(res?.logs || []);
+      setTotalActivities(res?.pagination?.total ?? (res?.logs?.length || 0));
     } catch (err) {
       console.error('Error fetching activities:', err);
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [page, limit, activeCategory, search, sortBy, sortOrder]);
 
   useEffect(() => {
-    loadData();
-  }, []);
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadData();
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadData]);
 
   const availableCategories = useMemo(() => {
     const cats = new Set();
@@ -292,14 +312,35 @@ export default function ActivityLogPage() {
             {/* DESKTOP ONLY (>= 640px): Paginated Data Table */}
             <div className="hidden sm:block">
               <DataTable
-                data={filteredActivities}
+                data={activities}
                 columns={columns}
                 searchPlaceholder="Search by user, action, or section..."
-                searchKeys={['user', 'action', 'category', 'role']}
                 filterControl={sectionDropdown}
                 defaultPageSize={10}
                 pageSizeOptions={[10, 25, 50, 100]}
                 emptyMessage="No activity logs found matching your criteria."
+                serverSide={{
+                  total: totalActivities,
+                  page,
+                  limit,
+                  search,
+                  sortBy,
+                  sortOrder,
+                  onPageChange: setPage,
+                  onLimitChange: (nextLimit) => {
+                    setLimit(nextLimit);
+                    setPage(1);
+                  },
+                  onSearchChange: (nextSearch) => {
+                    setSearch(nextSearch);
+                    setPage(1);
+                  },
+                  onSortChange: ({ key, direction }) => {
+                    setSortBy(key);
+                    setSortOrder(direction);
+                    setPage(1);
+                  },
+                }}
               />
             </div>
           </>

@@ -1,17 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
-import { z } from "zod";
 import { prisma } from "@repo/database";
 import { requireAuth } from "../../middleware/auth";
 import { getVisibleActivityLogScope } from "../../middleware/team-rbac";
-import { roleService } from "../../rbac";
-
-const createLogSchema = z.object({
-  action: z.string().min(1, "Action is required").max(500).trim(),
-  category: z.string().min(1).max(60).trim().default("General"),
-  status: z.string().min(1).max(40).trim().default("Completed"),
-  type: z.string().min(1).max(40).trim().default("user-action"),
-  details: z.record(z.string(), z.unknown()).optional(),
-});
 
 export const activityLogsRoutes: FastifyPluginAsync = async (app) => {
   app.addHook("preHandler", requireAuth);
@@ -25,8 +15,18 @@ export const activityLogsRoutes: FastifyPluginAsync = async (app) => {
     const actor = (request as any).user;
     const { scope, allowedUserIds } = await getVisibleActivityLogScope(actor.id);
 
-    const { category, page = "1", limit = "50" } = request.query as {
+    const {
+      category,
+      search,
+      sortBy = "timestamp",
+      sortOrder = "desc",
+      page = "1",
+      limit = "50",
+    } = request.query as {
       category?: string;
+      search?: string;
+      sortBy?: string;
+      sortOrder?: string;
       page?: string;
       limit?: string;
     };
@@ -41,11 +41,32 @@ export const activityLogsRoutes: FastifyPluginAsync = async (app) => {
     if (category && category.toLowerCase() !== "all") {
       where.category = { equals: category, mode: "insensitive" as const };
     }
+    if (search && search.trim()) {
+      const q = search.trim();
+      where.OR = [
+        { userName: { contains: q, mode: "insensitive" as const } },
+        { userRole: { contains: q, mode: "insensitive" as const } },
+        { action: { contains: q, mode: "insensitive" as const } },
+        { category: { contains: q, mode: "insensitive" as const } },
+        { status: { contains: q, mode: "insensitive" as const } },
+      ];
+    }
+
+    const SORT_FIELD_MAP: Record<string, string> = {
+      timestamp: "timestamp",
+      user: "userName",
+      role: "userRole",
+      action: "action",
+      category: "category",
+      status: "status",
+    };
+    const orderField = SORT_FIELD_MAP[sortBy] || "timestamp";
+    const orderDir = sortOrder === "asc" ? "asc" : "desc";
 
     const [logs, total] = await Promise.all([
       prisma.systemActivityLog.findMany({
         where,
-        orderBy: { timestamp: "desc" },
+        orderBy: { [orderField]: orderDir },
         take,
         skip,
         select: {
@@ -84,41 +105,6 @@ export const activityLogsRoutes: FastifyPluginAsync = async (app) => {
         total,
         totalPages: Math.ceil(total / take),
       },
-    });
-  });
-
-  // 2. POST /api/activity-logs (Client audit record)
-  app.post("/", async (request, reply) => {
-    const user = (request as any).user;
-    const parsed = createLogSchema.safeParse(request.body);
-    if (!parsed.success) {
-      return reply.status(400).send({ error: parsed.error.flatten() });
-    }
-
-    const roles = await roleService.getUserRoles(user.id);
-    const primaryRole = roles[0]?.name || "Member";
-
-    const log = await prisma.systemActivityLog.create({
-      data: {
-        userId: user.id,
-        userName: user.name || user.email || "User",
-        userRole: primaryRole,
-        action: parsed.data.action,
-        category: parsed.data.category,
-        type: parsed.data.type,
-        status: parsed.data.status,
-        details: parsed.data.details as any,
-      },
-    });
-
-    return reply.status(201).send({
-      id: log.id,
-      user: log.userName,
-      role: log.userRole,
-      action: log.action,
-      category: log.category,
-      status: log.status,
-      timestamp: log.timestamp.toISOString(),
     });
   });
 };

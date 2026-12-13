@@ -1,10 +1,11 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import apiClient from '@/lib/api';
 import { getApiBaseUrl } from '@/lib/env';
-import { PERMISSIONS, ROLES, getDesignationRank } from '@/constants/rbac';
+import { PERMISSIONS, ROLES } from '@/constants/rbac';
+import { getPositionRank } from '@repo/rbac';
 
 const AuthContext = createContext(null);
 
@@ -29,7 +30,7 @@ export function AuthProvider({ children }) {
         const userTeams = res.teams || res.user.teams || [];
         const teamAdminFlag =
           Boolean(res.isTeamAdmin) ||
-          userTeams.some((t) => getDesignationRank(t.position) >= 2);
+          userTeams.some((t) => getPositionRank(t.position) >= 2);
         const normalizedUser = {
           ...res.user,
           role: primaryRole,
@@ -64,50 +65,51 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    checkSession();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) checkSession();
+    });
+    return () => {
+      active = false;
+    };
   }, [checkSession]);
 
   /**
    * Google OAuth Login Initiation
    * Redirects the user directly to BetterAuth Google Social sign-in
    */
-  const initiateGoogleSignIn = async () => {
+  const initiateGoogleSignIn = useCallback(async () => {
     const apiBaseUrl = getApiBaseUrl();
     const callbackURL = `${window.location.origin}/dashboard`;
 
-    try {
-      // 1. First try POST to BetterAuth sign-in social endpoint
-      const res = await fetch(`${apiBaseUrl}/auth/sign-in/social`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        credentials: 'include',
-        body: JSON.stringify({
-          provider: 'google',
-          callbackURL,
-        }),
-      });
+    const res = await fetch(`${apiBaseUrl}/auth/sign-in/social`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      credentials: 'include',
+      body: JSON.stringify({
+        provider: 'google',
+        callbackURL,
+      }),
+    });
 
-      if (res.ok) {
-        const data = await res.json();
-        if (data && data.url) {
-          window.location.href = data.url;
-          return;
-        }
-      }
-    } catch (err) {
-      console.warn('POST /auth/sign-in/social error, falling back to GET navigation:', err);
+    if (!res.ok) {
+      throw new Error('Failed to initiate Google sign-in.');
     }
 
-    // 2. Direct browser navigation to GET /auth/sign-in/social
-    window.location.href = `${apiBaseUrl}/auth/sign-in/social?provider=google&callbackURL=${encodeURIComponent(callbackURL)}`;
-  };
+    const data = await res.json();
+    if (!data?.url) {
+      throw new Error('Missing Google OAuth redirect URL.');
+    }
+
+    window.location.href = data.url;
+  }, []);
 
   /**
    * Server-side Session Invalidation & Logout
    */
-  const logout = async () => {
+  const logout = useCallback(async () => {
     try {
       await apiClient.post('/auth/sign-out', {});
     } catch (err) {
@@ -120,13 +122,13 @@ export function AuthProvider({ children }) {
       setIsTeamAdmin(false);
       router.push('/login');
     }
-  };
+  }, [router]);
 
   /**
    * Permission Verification
    * Supports both legacy shorthand keys and backend canonical RBAC keys.
    */
-  const hasPermission = (permission) => {
+  const hasPermission = useCallback((permission) => {
     if (!currentUser) return false;
     if (isSuperAdmin) return true;
 
@@ -161,12 +163,12 @@ export function AuthProvider({ children }) {
     }
 
     return false;
-  };
+  }, [currentUser, isSuperAdmin, roles, permissions, isTeamAdmin]);
 
   /**
    * Granular CRUD check for a specific resource module (e.g. 'cms_gallery', 'create')
    */
-  const hasCrudPermission = (resource, action = 'view') => {
+  const hasCrudPermission = useCallback((resource, action = 'view') => {
     if (!currentUser) return false;
     if (isSuperAdmin) return true;
     const userRole = roles[0]?.name || currentUser.role;
@@ -178,12 +180,12 @@ export function AuthProvider({ children }) {
       permissions.includes(`${resource}:manage:any`) ||
       permissions.includes(`cms:${norm}:any`)
     );
-  };
+  }, [currentUser, isSuperAdmin, roles, permissions]);
 
   /**
    * Route access verification
    */
-  const canAccessRoute = (path) => {
+  const canAccessRoute = useCallback((path) => {
     if (!currentUser) return false;
     if (isSuperAdmin) return true;
 
@@ -208,7 +210,7 @@ export function AuthProvider({ children }) {
       return Boolean(
         targetTeamId &&
           (currentUser?.teams || []).some(
-            (t) => t.id === targetTeamId && getDesignationRank(t.position) >= 2
+            (t) => t.id === targetTeamId && getPositionRank(t.position) >= 2
           )
       );
     }
@@ -221,12 +223,12 @@ export function AuthProvider({ children }) {
     }
 
     return false;
-  };
+  }, [currentUser, isSuperAdmin, roles, isTeamAdmin, hasPermission]);
 
   /**
    * Update Profile
    */
-  const updateProfile = async (formData) => {
+  const updateProfile = useCallback(async (formData) => {
     try {
       const res = await apiClient.put('/users/me', formData);
       if (res && res.user) {
@@ -236,7 +238,7 @@ export function AuthProvider({ children }) {
         const userTeams = res.teams || res.user.teams || [];
         const teamAdminFlag =
           Boolean(res.isTeamAdmin) ||
-          userTeams.some((t) => getDesignationRank(t.position) >= 2);
+          userTeams.some((t) => getPositionRank(t.position) >= 2);
         const normalizedUser = {
           ...res.user,
           role: primaryRole,
@@ -252,37 +254,58 @@ export function AuthProvider({ children }) {
       console.error('Failed to update profile:', err);
       throw err;
     }
-  };
+  }, []);
 
   const isAdmin = isSuperAdmin || isTeamAdmin;
   const isMember = roles.some((r) => r.name === 'Member' || r.name === ROLES.MEMBER);
   const isDeveloper = roles.some((r) => r.name?.toLowerCase() === 'developer');
-  const canAddUser = isSuperAdmin || isDeveloper;
+  const canAddUser = isSuperAdmin;
+
+  const value = useMemo(
+    () => ({
+      currentUser,
+      roles,
+      permissions,
+      isLoading,
+      isAuthenticated: Boolean(currentUser),
+      isSuperAdmin,
+      isTeamAdmin,
+      isAdmin,
+      isMember,
+      isDeveloper,
+      canAddUser,
+      updateProfile,
+      login: initiateGoogleSignIn,
+      initiateGoogleSignIn,
+      logout,
+      checkSession,
+      hasPermission,
+      hasCrudPermission,
+      canAccessRoute,
+    }),
+    [
+      currentUser,
+      roles,
+      permissions,
+      isLoading,
+      isSuperAdmin,
+      isTeamAdmin,
+      isAdmin,
+      isMember,
+      isDeveloper,
+      canAddUser,
+      updateProfile,
+      initiateGoogleSignIn,
+      logout,
+      checkSession,
+      hasPermission,
+      hasCrudPermission,
+      canAccessRoute,
+    ]
+  );
 
   return (
-    <AuthContext.Provider
-      value={{
-        currentUser,
-        roles,
-        permissions,
-        isLoading,
-        isAuthenticated: Boolean(currentUser),
-        isSuperAdmin,
-        isTeamAdmin,
-        isAdmin,
-        isMember,
-        isDeveloper,
-        canAddUser,
-        updateProfile,
-        login: initiateGoogleSignIn,
-        initiateGoogleSignIn,
-        logout,
-        checkSession,
-        hasPermission,
-        hasCrudPermission,
-        canAccessRoute,
-      }}
-    >
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );
