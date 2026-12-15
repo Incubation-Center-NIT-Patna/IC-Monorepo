@@ -78,7 +78,13 @@ export class PermissionService {
 
     return context.permissions.some((permission) => {
       if (permission.resource !== target.resource) return false;
-      if (permission.action !== target.action) return false;
+      const actionMatches =
+        permission.action === target.action ||
+        (permission.action === "manage" &&
+          ["read", "view", "create", "update", "delete", "manage"].includes(
+            target.action,
+          ));
+      if (!actionMatches) return false;
 
       if (target.scope === "own") {
         return permission.scope === "own" || permission.scope === "any";

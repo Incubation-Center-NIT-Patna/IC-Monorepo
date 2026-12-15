@@ -1,180 +1,297 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { ROLES, MOCK_USERS, ROLE_PERMISSIONS, PERMISSIONS } from '@/constants/rbac';
+import apiClient from '@/lib/api';
+import { getApiBaseUrl } from '@/lib/env';
+import { PERMISSIONS, ROLES } from '@/constants/rbac';
+import { getPositionRank } from '@repo/rbac';
 
 const AuthContext = createContext(null);
-const AUTH_STORAGE_KEY = 'ic_admin_current_user_id';
 
 export function AuthProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(null);
-  const [users, setUsers] = useState(MOCK_USERS);
+  const [roles, setRoles] = useState([]);
+  const [permissions, setPermissions] = useState([]);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [isTeamAdmin, setIsTeamAdmin] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const router = useRouter();
 
-  useEffect(() => {
+  // Validate session against the centralized backend API
+  const checkSession = useCallback(async () => {
     try {
-      const savedUserId = localStorage.getItem(AUTH_STORAGE_KEY);
-      if (savedUserId) {
-        const found = MOCK_USERS.find((u) => u.id === savedUserId);
-        if (found) {
-          setCurrentUser(found);
-        }
+      setIsLoading(true);
+      const res = await apiClient.get('/users/me');
+      if (res && res.user) {
+        const primaryRole = res.isSuperAdmin
+          ? 'Super Admin'
+          : res.roles?.[0]?.name || res.user.role || 'Member';
+        const userTeams = res.teams || res.user.teams || [];
+        const teamAdminFlag =
+          Boolean(res.isTeamAdmin) ||
+          userTeams.some((t) => getPositionRank(t.position) >= 2);
+        const normalizedUser = {
+          ...res.user,
+          role: primaryRole,
+          roles: res.roles || [],
+          teams: userTeams,
+          isTeamAdmin: teamAdminFlag,
+        };
+        setCurrentUser(normalizedUser);
+        setRoles(res.roles || []);
+        setPermissions(res.permissions || []);
+        setIsSuperAdmin(Boolean(res.isSuperAdmin));
+        setIsTeamAdmin(teamAdminFlag);
+        return normalizedUser;
       }
-    } catch (e) {
-      console.warn('LocalStorage auth load error', e);
+      setCurrentUser(null);
+      setRoles([]);
+      setPermissions([]);
+      setIsSuperAdmin(false);
+      setIsTeamAdmin(false);
+      return null;
+    } catch {
+      // 401 Unauthorized or no active session
+      setCurrentUser(null);
+      setRoles([]);
+      setPermissions([]);
+      setIsSuperAdmin(false);
+      setIsTeamAdmin(false);
+      return null;
     } finally {
       setIsLoading(false);
     }
   }, []);
 
-  const login = (userId = 'usr-1') => {
-    const foundUser = users.find((u) => u.id === userId) || users[0];
-    setCurrentUser(foundUser);
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) checkSession();
+    });
+    return () => {
+      active = false;
+    };
+  }, [checkSession]);
+
+  /**
+   * Google OAuth Login Initiation
+   * Redirects the user directly to BetterAuth Google Social sign-in
+   */
+  const initiateGoogleSignIn = useCallback(async () => {
+    const apiBaseUrl = getApiBaseUrl();
+    const callbackURL = `${window.location.origin}/dashboard`;
+
+    const res = await fetch(`${apiBaseUrl}/auth/sign-in/social`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      credentials: 'include',
+      body: JSON.stringify({
+        provider: 'google',
+        callbackURL,
+      }),
+    });
+
+    if (!res.ok) {
+      throw new Error('Failed to initiate Google sign-in.');
+    }
+
+    const data = await res.json();
+    if (!data?.url) {
+      throw new Error('Missing Google OAuth redirect URL.');
+    }
+
+    window.location.href = data.url;
+  }, []);
+
+  /**
+   * Server-side Session Invalidation & Logout
+   */
+  const logout = useCallback(async () => {
     try {
-      localStorage.setItem(AUTH_STORAGE_KEY, foundUser.id);
-    } catch (e) {
-      console.warn('LocalStorage save error', e);
+      await apiClient.post('/auth/sign-out', {});
+    } catch (err) {
+      console.warn('Error during backend sign out:', err);
+    } finally {
+      setCurrentUser(null);
+      setRoles([]);
+      setPermissions([]);
+      setIsSuperAdmin(false);
+      setIsTeamAdmin(false);
+      router.push('/login');
     }
-    return foundUser;
-  };
+  }, [router]);
 
-  const logout = () => {
-    setCurrentUser(null);
-    try {
-      localStorage.removeItem(AUTH_STORAGE_KEY);
-    } catch (e) {
-      console.warn('LocalStorage remove error', e);
-    }
-  };
-
-  const switchUser = (userId) => {
-    return login(userId);
-  };
-
-  const switchRole = (role) => {
-    const targetUser = users.find((u) => u.role === role);
-    if (targetUser) {
-      return login(targetUser.id);
-    }
-  };
-
-  const hasPermission = (permission) => {
+  /**
+   * Permission Verification
+   * Supports both legacy shorthand keys and backend canonical RBAC keys.
+   */
+  const hasPermission = useCallback((permission) => {
     if (!currentUser) return false;
-    if (currentUser.role === ROLES.SUPER_ADMIN) return true;
+    if (isSuperAdmin) return true;
 
-    const defaultRolePerms = ROLE_PERMISSIONS[currentUser.role] || [];
-    if (defaultRolePerms.includes(permission)) {
-      if (currentUser.role === ROLES.ADMIN) {
-        if (
-          currentUser.assignedModules?.includes('all') ||
-          currentUser.assignedModules?.includes(permission)
-        ) {
-          return true;
-        }
-        if (permission === PERMISSIONS.VIEW_PROFILE || permission === PERMISSIONS.EDIT_PROFILE) {
-          return true;
-        }
-        return false;
-      }
+    const userRole = roles[0]?.name || currentUser.role;
+    if (userRole === ROLES.SUPER_ADMIN || userRole === 'Super Admin') return true;
+
+    // Check direct match
+    if (permissions.includes(permission)) return true;
+
+    // Shorthand <-> Canonical key mapping
+    const MAPPINGS = {
+      [PERMISSIONS.MANAGE_GALLERY]: ['cms_gallery:manage:any', 'cms_gallery:read:any', 'cms_gallery:create:any', 'cms_gallery:update:any', 'cms_gallery:delete:any', 'cms:read:any'],
+      [PERMISSIONS.MANAGE_NOTICES]: ['cms_notices:manage:any', 'cms_notices:read:any', 'cms_notices:create:any', 'cms_notices:update:any', 'cms_notices:delete:any', 'cms:read:any'],
+      [PERMISSIONS.MANAGE_EVENTS]: ['cms_events:manage:any', 'cms_events:read:any', 'cms_events:create:any', 'cms_events:update:any', 'cms_events:delete:any', 'cms:read:any'],
+      [PERMISSIONS.MANAGE_INCUBATIONS]: ['cms_incubations:manage:any', 'cms_incubations:read:any', 'cms_incubations:create:any', 'cms_incubations:update:any', 'cms_incubations:delete:any', 'cms:read:any'],
+      [PERMISSIONS.MANAGE_TALKS]: ['cms_talks:manage:any', 'cms_talks:read:any', 'cms_talks:create:any', 'cms_talks:update:any', 'cms_talks:delete:any', 'cms:read:any'],
+      [PERMISSIONS.MANAGE_FAQS]: ['cms_faqs:manage:any', 'cms_faqs:read:any', 'cms_faqs:create:any', 'cms_faqs:update:any', 'cms_faqs:delete:any', 'cms:read:any'],
+      [PERMISSIONS.MANAGE_QUERIES]: ['cms_queries:manage:any', 'cms_queries:read:any', 'cms_queries:create:any', 'cms_queries:update:any', 'cms_queries:delete:any', 'cms:read:any'],
+      [PERMISSIONS.MANAGE_TEAM]: ['cms_team:manage:any', 'cms_team:read:any', 'cms_team:create:any', 'cms_team:update:any', 'cms_team:delete:any', 'cms:read:any'],
+      [PERMISSIONS.INDUCTION_VIEW]: ['induction_application:read:any', 'induction:read:any', 'induction:manage:any'],
+      [PERMISSIONS.INDUCTION_EVALUATE]: ['induction_evaluation:create:any', 'induction_evaluation:read:any', 'induction_evaluation:read:own', 'induction:create:any', 'induction:update:any', 'induction:manage:any'],
+      [PERMISSIONS.INDUCTION_SETTINGS]: ['induction_settings:read:any', 'induction_settings:update:any'],
+    };
+
+    const alternatives = MAPPINGS[permission];
+    if (alternatives && alternatives.some((alt) => permissions.includes(alt))) {
       return true;
     }
-    return false;
-  };
 
-  const canAccessRoute = (path) => {
+    return false;
+  }, [currentUser, isSuperAdmin, roles, permissions]);
+
+  /**
+   * Granular CRUD check for a specific resource module (e.g. 'cms_gallery', 'create')
+   */
+  const hasCrudPermission = useCallback((resource, action = 'view') => {
     if (!currentUser) return false;
-    if (currentUser.role === ROLES.SUPER_ADMIN) return true;
+    if (isSuperAdmin) return true;
+    const userRole = roles[0]?.name || currentUser.role;
+    if (userRole === ROLES.SUPER_ADMIN || userRole === 'Super Admin') return true;
 
-    if (currentUser.role === ROLES.MEMBER) {
-      return path.startsWith('/profile');
-    }
+    const norm = action === 'view' ? 'read' : action;
+    return (
+      permissions.includes(`${resource}:${norm}:any`) ||
+      permissions.includes(`${resource}:manage:any`) ||
+      permissions.includes(`cms:${norm}:any`)
+    );
+  }, [currentUser, isSuperAdmin, roles, permissions]);
 
-    if (currentUser.role === ROLES.ADMIN) {
-      if (path.startsWith('/profile') || path === '/dashboard' || path === '/') return true;
-      if (path.includes('/website/notices')) return hasPermission(PERMISSIONS.MANAGE_NOTICES);
-      if (path.includes('/website/leadership')) return hasPermission(PERMISSIONS.MANAGE_LEADERSHIP);
-      if (path.includes('/website/incubations')) return hasPermission(PERMISSIONS.MANAGE_INCUBATIONS);
-      if (path.includes('/website/events')) return hasPermission(PERMISSIONS.MANAGE_EVENTS);
-      if (path.includes('/website/team')) return hasPermission(PERMISSIONS.MANAGE_TEAM);
-      if (path.includes('/website/gallery')) return hasPermission(PERMISSIONS.MANAGE_GALLERY);
-      if (path.includes('/website/faqs')) return hasPermission(PERMISSIONS.MANAGE_FAQS);
-      if (path.includes('/induction')) return hasPermission(PERMISSIONS.INDUCTION_VIEW);
-      if (path.includes('/evaluation')) return hasPermission(PERMISSIONS.INDUCTION_EVALUATE);
-      if (path.includes('/activity-log')) return hasPermission(PERMISSIONS.INDUCTION_VIEW);
-      if (path.includes('/settings')) return hasPermission(PERMISSIONS.INDUCTION_SETTINGS);
-      if (path.includes('/users')) return hasPermission(PERMISSIONS.MANAGE_USERS);
-      return false;
+  /**
+   * Route access verification
+   */
+  const canAccessRoute = useCallback((path) => {
+    if (!currentUser) return false;
+    if (isSuperAdmin) return true;
+
+    const userRole = roles[0]?.name || currentUser.role;
+    if (userRole === ROLES.SUPER_ADMIN || userRole === 'Super Admin') return true;
+
+    if (path.startsWith('/profile') || path.startsWith('/activity-log')) return true;
+    if (path === '/dashboard' || path === '/') return true;
+
+    if (path.includes('/main-website/notices')) return hasPermission(PERMISSIONS.MANAGE_NOTICES);
+    if (path.includes('/main-website/incubations')) return hasPermission(PERMISSIONS.MANAGE_INCUBATIONS);
+    if (path.includes('/main-website/events')) return hasPermission(PERMISSIONS.MANAGE_EVENTS);
+    if (path.includes('/main-website/team')) return isSuperAdmin;
+    if (path.includes('/main-website/gallery')) return hasPermission(PERMISSIONS.MANAGE_GALLERY);
+    if (path.includes('/main-website/faqs')) return hasPermission(PERMISSIONS.MANAGE_FAQS);
+    if (path.includes('/main-website/talks')) return hasPermission(PERMISSIONS.MANAGE_TALKS);
+    if (path.includes('/main-website/queries')) return hasPermission(PERMISSIONS.MANAGE_QUERIES);
+    if (path.includes('/users')) return isSuperAdmin;
+    if (path.startsWith('/team-management')) return isSuperAdmin;
+    if (path.includes('/induction/evaluation')) return hasPermission(PERMISSIONS.INDUCTION_EVALUATE);
+    if (path.includes('/induction/settings')) return isSuperAdmin || hasPermission(PERMISSIONS.INDUCTION_SETTINGS);
+    if (path.includes('/induction')) return hasPermission(PERMISSIONS.INDUCTION_VIEW);
+    if (path.includes('/role-management')) {
+      return isSuperAdmin;
     }
 
     return false;
-  };
+  }, [currentUser, isSuperAdmin, roles, hasPermission]);
 
-  const updateProfile = (updatedFields) => {
-    setUsers((prevUsers) =>
-      prevUsers.map((u) => {
-        if (u.id === currentUser?.id) {
-          const updated = { ...u, ...updatedFields };
-          setCurrentUser(updated);
-          return updated;
-        }
-        return u;
-      })
-    );
-  };
+  /**
+   * Update Profile
+   */
+  const updateProfile = useCallback(async (formData) => {
+    try {
+      const res = await apiClient.put('/users/me', formData);
+      if (res && res.user) {
+        const primaryRole = res.isSuperAdmin
+          ? 'Super Admin'
+          : res.roles?.[0]?.name || res.user.role || 'Member';
+        const userTeams = res.teams || res.user.teams || [];
+        const teamAdminFlag =
+          Boolean(res.isTeamAdmin) ||
+          userTeams.some((t) => getPositionRank(t.position) >= 2);
+        const normalizedUser = {
+          ...res.user,
+          role: primaryRole,
+          roles: res.roles || [],
+          teams: userTeams,
+          isTeamAdmin: teamAdminFlag,
+        };
+        setCurrentUser(normalizedUser);
+        setIsTeamAdmin(teamAdminFlag);
+        return normalizedUser;
+      }
+    } catch (err) {
+      console.error('Failed to update profile:', err);
+      throw err;
+    }
+  }, []);
 
-  const addUser = (newUser) => {
-    const createdUser = {
-      ...newUser,
-      id: `usr-${Date.now()}`,
-      status: 'active',
-      joinedAt: new Date().toISOString().split('T')[0],
-    };
-    setUsers((prev) => [...prev, createdUser]);
-    return createdUser;
-  };
+  const isAdmin = isSuperAdmin || isTeamAdmin;
+  const isMember = roles.some((r) => r.name === 'Member' || r.name === ROLES.MEMBER);
+  const isDeveloper = roles.some((r) => r.name?.toLowerCase() === 'developer');
+  const canAddUser = isSuperAdmin;
 
-  const updateUserRoleAndPermissions = (userId, newRole, newModules = []) => {
-    setUsers((prevUsers) =>
-      prevUsers.map((u) => {
-        if (u.id === userId) {
-          const updated = { ...u, role: newRole, assignedModules: newModules };
-          if (currentUser?.id === userId) {
-            setCurrentUser(updated);
-          }
-          return updated;
-        }
-        return u;
-      })
-    );
-  };
-
-  const isSuperAdmin = currentUser?.role === ROLES.SUPER_ADMIN;
-  const isAdmin = currentUser?.role === ROLES.ADMIN;
-  const isMember = currentUser?.role === ROLES.MEMBER;
+  const value = useMemo(
+    () => ({
+      currentUser,
+      roles,
+      permissions,
+      isLoading,
+      isAuthenticated: Boolean(currentUser),
+      isSuperAdmin,
+      isTeamAdmin,
+      isAdmin,
+      isMember,
+      isDeveloper,
+      canAddUser,
+      updateProfile,
+      login: initiateGoogleSignIn,
+      initiateGoogleSignIn,
+      logout,
+      checkSession,
+      hasPermission,
+      hasCrudPermission,
+      canAccessRoute,
+    }),
+    [
+      currentUser,
+      roles,
+      permissions,
+      isLoading,
+      isSuperAdmin,
+      isTeamAdmin,
+      isAdmin,
+      isMember,
+      isDeveloper,
+      canAddUser,
+      updateProfile,
+      initiateGoogleSignIn,
+      logout,
+      checkSession,
+      hasPermission,
+      hasCrudPermission,
+      canAccessRoute,
+    ]
+  );
 
   return (
-    <AuthContext.Provider
-      value={{
-        currentUser,
-        users,
-        isLoading,
-        isAuthenticated: Boolean(currentUser),
-        isSuperAdmin,
-        isAdmin,
-        isMember,
-        login,
-        logout,
-        switchUser,
-        switchRole,
-        hasPermission,
-        canAccessRoute,
-        updateProfile,
-        addUser,
-        updateUserRoleAndPermissions,
-      }}
-    >
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

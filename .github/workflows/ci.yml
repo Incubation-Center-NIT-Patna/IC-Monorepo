@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Validate Prisma schema
+        run: pnpm --filter @repo/database exec prisma validate
+
+      - name: Generate Prisma client
+        run: pnpm --filter @repo/database run db:generate
+
+      - name: Type-check all workspaces
+        run: pnpm -r check-types
+
+      - name: Lint admin-portal
+        run: pnpm --filter admin-portal lint
+
+      - name: Run @repo/rbac unit tests
+        run: pnpm --filter @repo/rbac test
+
+      - name: Run API RBAC & security tests
+        run: pnpm --filter api test
+
+      - name: Build API
+        run: pnpm --filter api build
+
+      - name: Build admin-portal
+        run: pnpm --filter admin-portal build

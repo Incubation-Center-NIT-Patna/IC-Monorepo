@@ -1,7 +1,7 @@
 export default function CardWrapper({ children, className = '' }) {
   return (
     <div
-      className={`rounded-md border border-[#E2E8F0] bg-white text-[#0F172A] shadow-xs transition-all ${className}`}
+      className={`rounded-lg border border-slate-200/90 dark:border-[#1B202C] bg-white dark:bg-[#0B0D13] text-slate-900 dark:text-white shadow-xs transition-all ${className}`}
     >
       {children}
     </div>

@@ -23,8 +23,8 @@ export default function RootHomePage() {
   }, [currentUser, isAuthenticated, isLoading, router]);
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center">
-      <div className="w-6 h-6 border-2 border-[#1E40AF]/20 border-t-[#1E40AF] rounded-full animate-spin"></div>
+    <div className="min-h-screen bg-[var(--bg-main)] dark:bg-[#050507] flex items-center justify-center">
+      <div className="w-6 h-6 border-2 border-[#1E40AF]/20 dark:border-blue-500/25 border-t-[#1E40AF] dark:border-t-blue-500 rounded-full animate-spin"></div>
     </div>
   );
 }

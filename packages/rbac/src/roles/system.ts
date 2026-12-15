@@ -1,7 +1,6 @@
 import {
   AnalyticsPermissions,
   SettingsPermissions,
-  UserPermissions,
 } from "../permissions";
 import type { RoleDefinition } from "./types";
 
@@ -13,26 +12,22 @@ export const SystemRoles = [
     isSuperAdmin: true,
     permissions: [],
   },
-
   {
-    name: "Admin",
-    description: "Administrative access to all platform resources.",
+    name: "Developer",
+    description: "Read-only technical diagnostics (system settings and analytics).",
     isSystem: true,
     isSuperAdmin: false,
     permissions: [
-      
-      // Users - list/view only; no create, edit, ban, delete, or password reset
-      UserPermissions.READ_ANY,
-
-      // Roles - Admin has no role-management access (Super Admin only)
-
-      // Settings
       SettingsPermissions.READ_ANY,
-      SettingsPermissions.UPDATE_ANY,
-
-      // Analytics
       AnalyticsPermissions.READ_ANY,
     ],
   },
-
+  {
+    name: "Member",
+    description:
+      "Standard inducted member with access to profile, own activity log, and assigned team resources.",
+    isSystem: true,
+    isSuperAdmin: false,
+    permissions: [],
+  },
 ] as const satisfies readonly RoleDefinition[];

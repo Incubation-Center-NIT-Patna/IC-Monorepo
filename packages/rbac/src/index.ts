@@ -1,5 +1,7 @@
 export * from "./permissions/";
 export * from "./roles/";
+export * from "./positions";
+export * from "./resources";
 
 export * from "./services/permission.service";
 export * from "./services/role.service";

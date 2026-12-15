@@ -1,51 +1,41 @@
 import type { PrismaClient } from "../../generated/prisma/client";
-import { betterAuth } from "better-auth";
-import { prismaAdapter } from "better-auth/adapters/prisma";
-
-const EMAIL = process.env.SUPER_ADMIN_EMAIL ?? "super-admin-user@incubationcenter.local";
-const PASSWORD = process.env.SUPER_ADMIN_PASSWORD ?? "Your_Password_123";
-const NAME = process.env.SUPER_ADMIN_NAME ?? "Super Admin";
 
 export async function seedSuperAdmin(prisma: PrismaClient): Promise<void> {
-  console.log("\n Seeding Super Admin user...");
-  console.log(`   Email : ${EMAIL}`);
+  const email = process.env.SUPER_ADMIN_EMAIL?.trim();
+  const name = process.env.SUPER_ADMIN_NAME?.trim() || "Super Admin";
 
-  const existing = await prisma.user.findFirst({ where: { email: EMAIL } });
-
-  if (!existing) {
-    const localAuth = betterAuth({
-      database: prismaAdapter(prisma, { provider: "postgresql" }),
-      emailAndPassword: { enabled: true },
-    });
-
-    const res = await localAuth.api.signUpEmail({
-      body: { email: EMAIL, password: PASSWORD, name: NAME },
-    });
-
-    // better-auth returns a Response - check status
-    if (!res || (res as unknown as Response).status >= 400) {
-      const body = res
-        ? await (res as unknown as Response).json().catch(() => null)
-        : null;
-      throw new Error(
-        `Failed to create super admin user: ${JSON.stringify(body)}`,
-      );
-    }
-
-    console.log(`   ✓ Created user`);
-  } else {
-    console.log(`   ✓ Already exists`);
+  if (!email) {
+    console.log("\n👑 Skipping Super Admin seed (SUPER_ADMIN_EMAIL is not set).");
+    return;
   }
 
-  const user = await prisma.user.findFirstOrThrow({ where: { email: EMAIL } });
+  console.log("\n👑 Seeding Super Admin user (Passwordless Google OAuth)...");
 
-  const superAdminRole = await prisma.role.findUnique({
-    where: { name: "Super Admin" },
-  });
+  const superAdminRole = await prisma.role.findUnique({ where: { name: "Super Admin" } });
   if (!superAdminRole) {
     throw new Error(
-      "Super Admin role not found - run pnpm db:seed (roles step) first.",
+      "System role 'Super Admin' not found - run roles seed step first.",
     );
+  }
+
+  console.log(`   Email : ${email} (Super Admin)`);
+  let user = await prisma.user.findFirst({
+    where: { email: { equals: email, mode: "insensitive" } },
+  });
+
+  if (!user) {
+    user = await prisma.user.create({
+      data: {
+        id: crypto.randomUUID(),
+        email,
+        name,
+        emailVerified: true,
+        userType: "ADMIN_USER",
+      },
+    });
+    console.log("   ✓ Created passwordless Super Admin user");
+  } else {
+    console.log("   ✓ Already exists");
   }
 
   await prisma.userRole.upsert({
@@ -54,6 +44,5 @@ export async function seedSuperAdmin(prisma: PrismaClient): Promise<void> {
     update: {},
   });
 
-  console.log(`✅ Super Admin ready - login: ${EMAIL} / ${PASSWORD}`);
-  console.log("   ⚠  Change the password after first login!\n");
+  console.log("✅ Super Admin user ready (Passwordless OAuth)\n");
 }

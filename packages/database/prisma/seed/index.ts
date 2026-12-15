@@ -4,6 +4,9 @@ import { seedPermissions } from "./permissions";
 import { seedRoles } from "./roles";
 import { seedSuperAdmin } from "./super-admin";
 import { seedEvents } from "./events";
+import { seedInduction } from "./induction";
+import { seedCms } from "./cms";
+import { seedTeams } from "./teams";
 
 async function main() {
   console.log("==================================");
@@ -16,7 +19,12 @@ async function main() {
 
   await seedSuperAdmin(prisma);
 
-  await seedEvents(prisma);
+  if (process.env.NODE_ENV !== "production") {
+    await seedEvents(prisma);
+    await seedInduction(prisma);
+    await seedCms(prisma);
+    await seedTeams(prisma);
+  }
 
   console.log("\n🎉 Database seed completed.");
 }

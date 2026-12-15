@@ -36,6 +36,7 @@ export const AlertCircle = createIcon('AlertCircle', () => (<><circle cx="12" cy
 export const ArrowRight = createIcon('ArrowRight', () => (<><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></>));
 export const ArrowUpRight = createIcon('ArrowUpRight', () => (<><line x1="7" y1="17" x2="17" y2="7" /><polyline points="7 7 17 7 17 17" /></>));
 export const Award = createIcon('Award', () => (<><circle cx="12" cy="8" r="7" /><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88" /></>));
+export const Ban = createIcon('Ban', () => (<><circle cx="12" cy="12" r="10" /><path d="m4.9 4.9 14.2 14.2" /></>));
 export const BarChart3 = createIcon('BarChart3', () => (<><line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" /><line x1="6" y1="20" x2="6" y2="14" /></>));
 export const Bell = createIcon('Bell', () => (<><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></>));
 export const Brain = createIcon('Brain', () => (<><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 4.44-2.04z" /><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-4.44-2.04z" /></>));
@@ -49,10 +50,12 @@ export const ChevronDown = createIcon('ChevronDown', () => <polyline points="6 9
 export const ChevronRight = createIcon('ChevronRight', () => <polyline points="9 18 15 12 9 6" />);
 export const ClipboardCheck = createIcon('ClipboardCheck', () => (<><rect width="8" height="4" x="8" y="2" rx="1" ry="1" /><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /><path d="m9 14 2 2 4-4" /></>));
 export const Clock = createIcon('Clock', () => (<><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></>));
+export const Archive = createIcon('Archive', () => (<><rect width="20" height="5" x="2" y="3" rx="1" /><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" /><path d="M10 12h4" /></>));
 export const Clock3 = createIcon('Clock3', () => (<><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16.5 12" /></>));
 export const Clock4 = createIcon('Clock4', () => (<><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 14.5 14.5" /></>));
 export const Code2 = createIcon('Code2', () => (<><polyline points="18 16 22 12 18 8" /><polyline points="6 8 2 12 6 16" /><line x1="14.5" y1="4" x2="9.5" y2="20" /></>));
 export const DollarSign = createIcon('DollarSign', () => (<><line x1="12" y1="1" x2="12" y2="23" /><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" /></>));
+export const IndianRupee = createIcon('IndianRupee', () => (<><path d="M6 3h12" /><path d="M6 8h12" /><path d="m6 13 8.5 8" /><path d="M6 13h3" /><path d="M9 13c6.667 0 6.667-10 0-10" /></>));
 export const Edit2 = createIcon('Edit2', () => <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />);
 export const Equal = createIcon('Equal', () => (<><line x1="5" y1="9" x2="19" y2="9" /><line x1="5" y1="15" x2="19" y2="15" /></>));
 export const ExternalLink = createIcon('ExternalLink', () => (<><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></>));
@@ -133,3 +136,8 @@ export const Quote = createIcon('Quote', () => <path d="M3 21c3 0 7-1 7-8V5c0-1.
 export const HeartHandshake = createIcon('HeartHandshake', () => (<><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" /><path d="M12 5 9.04 7.96a2.17 2.17 0 0 0 0 3.08v0c.82.82 2.13.85 3 .07l2.07-1.9" /></>));
 export const MessageSquare = createIcon('MessageSquare', () => <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />);
 export const Tag = createIcon('Tag', () => (<><path d="M12 2H2v10l9.29 9.29a1 1 0 0 0 1.41 0l7.29-7.29a1 1 0 0 0 0-1.41L12 2z" /><circle cx="7" cy="7" r="2" /></>));
+export const Lock = createIcon('Lock', () => (<><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></>));
+export const Sun = createIcon('Sun', () => (<><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /><path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" /><path d="M2 12h2" /><path d="M20 12h2" /><path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" /></>));
+export const Moon = createIcon('Moon', () => <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />);
+export const Monitor = createIcon('Monitor', () => (<><rect width="20" height="14" x="2" y="3" rx="2" /><line x1="8" x2="16" y1="21" y2="21" /><line x1="12" x2="12" y1="17" y2="21" /></>));
+

@@ -1,10 +1,18 @@
-import type { RoleDefinition, Role } from "../roles/types";
+import {
+  isCanonicalSuperAdminRole,
+  isReservedSuperAdminName,
+  type RoleDefinition,
+  type Role,
+} from "../roles/types";
 import type { RoleRepository } from "../repositories/role.repository";
 
 export class RoleService {
   constructor(private readonly repository: RoleRepository) {}
 
   async createRole(role: RoleDefinition): Promise<Role> {
+    if (!role.isSystem && isReservedSuperAdminName(role.name)) {
+      throw new Error("Forbidden: Custom roles cannot use the reserved Super Admin name.");
+    }
     return this.repository.createRole(role);
   }
 
@@ -16,6 +24,10 @@ export class RoleService {
 
     if (existing.isSystem) {
       throw new Error("Cannot modify a system role");
+    }
+
+    if (role.name !== undefined && isReservedSuperAdminName(role.name)) {
+      throw new Error("Forbidden: Custom roles cannot be renamed to Super Admin.");
     }
 
     return this.repository.updateRole(id, role);
@@ -42,16 +54,37 @@ export class RoleService {
     return this.repository.listRoles();
   }
 
-  async assignRole(userId: string, roleId: string): Promise<void> {
+  async assignRole(
+    userId: string,
+    roleId: string,
+    options?: { actorIsSuperAdmin?: boolean },
+  ): Promise<void> {
     const existing = await this.repository.getRole(roleId);
     if (!existing) {
       throw new Error("Role not found");
     }
 
+    if (isCanonicalSuperAdminRole(existing) && !options?.actorIsSuperAdmin) {
+      throw new Error("Forbidden: Only Super Admins can assign the Super Admin role.");
+    }
+
     return this.repository.assignRoleToUser(userId, roleId);
   }
 
-  async removeRole(userId: string, roleId: string): Promise<void> {
+  async removeRole(
+    userId: string,
+    roleId: string,
+    options?: { actorIsSuperAdmin?: boolean },
+  ): Promise<void> {
+    const existing = await this.repository.getRole(roleId);
+    if (!existing) {
+      throw new Error("Role not found");
+    }
+
+    if (isCanonicalSuperAdminRole(existing) && !options?.actorIsSuperAdmin) {
+      throw new Error("Forbidden: Only Super Admins can remove the Super Admin role.");
+    }
+
     return this.repository.removeRoleFromUser(userId, roleId);
   }
 

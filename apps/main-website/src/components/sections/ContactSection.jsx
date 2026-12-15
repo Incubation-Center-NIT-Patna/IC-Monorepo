@@ -79,61 +79,25 @@ export default function ContactSection({ faqs = FAQ_DATA }) {
 
     setSubmitting(true);
     try {
-      const validationResult = await submitContactForm(formData);
-      
-      if (!validationResult.success) {
-        if (validationResult.errors) {
-          setErrors(validationResult.errors);
+      const result = await submitContactForm(formData);
+
+      if (!result.success) {
+        if (result.errors) {
+          setErrors(result.errors);
         } else {
-          setSubmitError(validationResult.message || 'Validation failed. Please try again.');
+          setSubmitError(result.message || 'Validation failed. Please try again.');
         }
-        setSubmitting(false);
         return;
       }
 
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 10000);
-
-      const response = await fetch('https://api.web3forms.com/submit', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          access_key: validationResult.accessKey,
-          ...formData,
-        }),
-        signal: controller.signal
-      });
-
-      clearTimeout(timeoutId);
-
-      const text = await response.text();
-      let result;
-      try {
-        result = JSON.parse(text);
-      } catch (parseError) {
-        console.error("Web3Forms Response:", text);
-        throw new Error("Received unexpected response from Web3Forms. Check console for details.");
-      }
-      
-      if (result.success) {
-        setSubmitted(true);
-        setTimeout(() => {
-          setFormData({ name: '', email: '', phone: '', subject: '', message: '' });
-          setSubmitted(false);
-        }, 4000);
-      } else {
-        setSubmitError(result.message || 'Something went wrong. Please try again.');
-      }
+      setSubmitted(true);
+      setTimeout(() => {
+        setFormData({ name: '', email: '', phone: '', subject: '', message: '' });
+        setSubmitted(false);
+      }, 4000);
     } catch (err) {
       console.error("Submission Error:", err);
-      if (err.name === 'AbortError') {
-        setSubmitError("The request timed out. Please try again.");
-      } else {
-        setSubmitError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
-      }
+      setSubmitError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
     } finally {
       setSubmitting(false);
     }

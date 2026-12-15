@@ -17,10 +17,29 @@ import {
   EXTERNAL_LINKS,
 } from '@/constants';
 
-// Data service layer providing application constants and API accessors.
+// Data service layer providing live API accessors with static constant fallbacks.
+
+const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/+$/, '');
+
+async function fetchPublicSection(section, fallback) {
+  if (!API_BASE_URL) return fallback;
+  try {
+    const res = await fetch(`${API_BASE_URL}/public/${section}`, {
+      next: { revalidate: 60 },
+    });
+    if (!res.ok) return fallback;
+    const data = await res.json();
+    if (Array.isArray(data?.items) && data.items.length > 0) {
+      return data.items;
+    }
+    return fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 export async function getNotices() {
-  return NOTICES_DATA;
+  return fetchPublicSection('notices', NOTICES_DATA);
 }
 
 export async function getAboutContent() {
@@ -40,23 +59,36 @@ export async function getSupportSlides() {
 }
 
 export async function getIncubations() {
-  return INCUBATIONS_DATA;
+  return fetchPublicSection('incubations', INCUBATIONS_DATA);
 }
 
 export async function getTalks() {
-  return TALKS_DATA;
+  return fetchPublicSection('talks', TALKS_DATA);
 }
 
 export async function getEvents() {
-  return EVENTS_DATA;
+  return fetchPublicSection('events', EVENTS_DATA);
 }
 
 export async function getEventById(id) {
+  if (API_BASE_URL && id) {
+    try {
+      const res = await fetch(`${API_BASE_URL}/public/events/${encodeURIComponent(id)}`, {
+        next: { revalidate: 60 },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.item) return data.item;
+      }
+    } catch {
+      // Fallback to static constants below
+    }
+  }
   return EVENTS_DATA.find((e) => e.id === id) || null;
 }
 
 export async function getGalleryImages() {
-  return GALLERY_IMAGES_DATA;
+  return fetchPublicSection('gallery', GALLERY_IMAGES_DATA);
 }
 
 export async function getFacultyTeam() {
@@ -72,7 +104,7 @@ export async function getOfficeBearers() {
 }
 
 export async function getFaqs() {
-  return FAQ_DATA;
+  return fetchPublicSection('faqs', FAQ_DATA);
 }
 
 export async function getNavLinks() {

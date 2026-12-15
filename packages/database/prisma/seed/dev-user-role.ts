@@ -6,33 +6,33 @@ async function main() {
     throw new Error("No users found.");
   }
 
-  const adminRole = await prisma.role.findUnique({
+  const superAdminRole = await prisma.role.findUnique({
     where: {
-      name: "Admin",
+      name: "Super Admin",
     },
   });
 
-  if (!adminRole) {
-    throw new Error("Admin role not found.");
+  if (!superAdminRole) {
+    throw new Error("Super Admin role not found.");
   }
 
   await prisma.userRole.upsert({
     where: {
       userId_roleId: {
         userId: user.id,
-        roleId: adminRole.id,
+        roleId: superAdminRole.id,
       },
     },
 
     create: {
       userId: user.id,
-      roleId: adminRole.id,
+      roleId: superAdminRole.id,
     },
 
     update: {},
   });
 
-  console.log("✅ Admin role assigned.");
+  console.log("✅ Super Admin role assigned.");
 }
 
 main()

@@ -9,3 +9,14 @@ const roleRepository = new PrismaRoleRepository(prisma);
 
 export const permissionService = new PermissionService(permissionRepository);
 export const roleService = new RoleService(roleRepository);
+
+export async function getRequestAuthContext(request: any, userId: string) {
+  if (request?.authCtx && request.authCtx.userId === userId) {
+    return request.authCtx;
+  }
+  const ctx = await permissionService.getAuthorizationContext(userId);
+  if (request) {
+    request.authCtx = ctx;
+  }
+  return ctx;
+}

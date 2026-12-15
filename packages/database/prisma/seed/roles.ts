@@ -63,5 +63,32 @@ export async function seedRoles(prisma: PrismaClient): Promise<void> {
     console.log(`   ✓ ${role.name}`);
   }
 
+  // Reassign any users holding the deprecated "Admin" system role to "Member" before deleting it
+  const deprecatedAdminRole = await prisma.role.findFirst({
+    where: { name: "Admin", isSystem: true },
+    select: { id: true },
+  });
+  if (deprecatedAdminRole) {
+    const memberRole = await prisma.role.findUnique({
+      where: { name: "Member" },
+      select: { id: true },
+    });
+    const affectedUsers = await prisma.userRole.findMany({
+      where: { roleId: deprecatedAdminRole.id },
+      select: { userId: true },
+    });
+    if (memberRole && affectedUsers.length > 0) {
+      await prisma.userRole.createMany({
+        data: affectedUsers.map((u) => ({ userId: u.userId, roleId: memberRole.id })),
+        skipDuplicates: true,
+      });
+      console.log(
+        `   ↪ Reassigned ${affectedUsers.length} user(s) from deprecated "Admin" role to "Member".`,
+      );
+    }
+    await prisma.role.delete({ where: { id: deprecatedAdminRole.id } });
+    console.log(`   ✓ Removed deprecated "Admin" system role.`);
+  }
+
   console.log("✅ System roles seeded.");
 }
